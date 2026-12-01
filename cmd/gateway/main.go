@@ -38,6 +38,11 @@ type LoggerConfiguration struct {
 type ProxyConfiguration struct {
 	// Address is the address where the gateway accepts client requests.
 	Address string `json:"address"`
+	// ResponseIdleTimeout is the idle deadline for reading a tunnel response,
+	// as a Go duration string (for example "90s" or "10m"). Empty means the
+	// built-in default (60s). Raise it, together with the connector's
+	// target.responseHeaderTimeout, for slow non-streaming backends.
+	ResponseIdleTimeout string `json:"responseIdleTimeout"`
 }
 
 // MetricsConfiguration describes the Prometheus metrics listener.
@@ -81,6 +86,8 @@ func validateConfig(config ServerConfiguration) error {
 	switch {
 	case config.Proxy.Address == "":
 		return fmt.Errorf("proxy.address is required")
+	case config.Proxy.ResponseIdleTimeout != "" && !isDuration(config.Proxy.ResponseIdleTimeout):
+		return fmt.Errorf("proxy.responseIdleTimeout must be a duration like 90s or 10m, got %q", config.Proxy.ResponseIdleTimeout)
 	// This is the metrics listen address, not a URL: a server with a scheme in
 	// its address simply would not start.
 	case config.Metrics.Address == "":
@@ -97,6 +104,12 @@ func validateConfig(config ServerConfiguration) error {
 		return fmt.Errorf("pool.apiAddress must be a listen address like 127.0.0.1:8082, got URL %q", config.Pool.ApiAddress)
 	}
 	return nil
+}
+
+// isDuration reports whether s parses as a Go duration (for example "90s").
+func isDuration(s string) bool {
+	_, err := time.ParseDuration(s)
+	return err == nil
 }
 
 func prepareLogger(config LoggerConfiguration) error {
@@ -134,11 +147,23 @@ func main() {
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// proxy.responseIdleTimeout is pre-validated by validateConfig, so a parse
+	// error here is impossible in practice.
+	var responseIdle time.Duration
+	if config.Proxy.ResponseIdleTimeout != "" {
+		responseIdle, err = time.ParseDuration(config.Proxy.ResponseIdleTimeout)
+		if err != nil {
+			slog.Error("Parse proxy.responseIdleTimeout", "error", err)
+			os.Exit(1)
+		}
+	}
+
 	proxyServer := api.NewProxyServer(
 		config.Proxy.Address,
 		config.Pool.ApiAddress,
 		config.Pool.Address,
 		config.Pool.ApiKeys,
+		responseIdle,
 	)
 	// Metrics live on a separate server and port (metrics.address) so they do
 	// not mix with the client traffic on proxy.address.

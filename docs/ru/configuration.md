@@ -22,6 +22,7 @@
 | Сторона | Поле | Смысл |
 | --- | --- | --- |
 | gateway | `proxy.address` | listen-адрес клиентского HTTP-прокси |
+| gateway | `proxy.responseIdleTimeout` | idle-таймаут чтения ответа из туннеля; Go-длительность, по умолчанию `60s` |
 | gateway | `metrics.address` | listen-адрес HTTP-сервера метрик (`GET /metrics`) |
 | gateway | `pool.address` | listen-адрес TCP-сервера пула (сюда приходят туннели) |
 | gateway | `pool.apiAddress` | listen-адрес HTTP API пула; **без схемы** |
@@ -32,6 +33,7 @@
 | connector | `pool.tunnels` | сколько туннелей держать одновременно (`> 0`) |
 | connector | `target.address` | URL локального inference-бэкенда (Ollama или OpenAI-совместимый) |
 | connector | `target.models` | модели, которые коннектор объявляет gateway (их же отдают `GET /api/tags` и `GET /v1/models`) |
+| connector | `target.responseHeaderTimeout` | сколько ждать первый байт ответа от бэкенда; Go-длительность, по умолчанию `30s` |
 
 Дальше — те же поля с типами и деталями по каждой стороне отдельно.
 
@@ -39,8 +41,8 @@
 
 ```json
 {
-  "logger": { "level": "info" },
-  "proxy":   { "address": "127.0.0.1:18180" },
+  "logger":  { "level": "info" },
+  "proxy":   { "address": "127.0.0.1:18180", "responseIdleTimeout": "10m" },
   "metrics": { "address": "127.0.0.1:18183" },
   "pool": {
     "address": "127.0.0.1:18181",
@@ -54,6 +56,7 @@
 | --- | --- | --- |
 | `logger.level` | string | уровень логов: `debug`, `info`, `warn`, `error` |
 | `proxy.address` | `host:port` | listen-адрес клиентского HTTP-прокси |
+| `proxy.responseIdleTimeout` | длительность | idle-таймаут чтения ответа из туннеля, Go-длительность (например `90s` или `10m`); по умолчанию `60s`. Поднимайте выше `target.responseHeaderTimeout` для медленных не-стриминговых бэкендов (см. «Общие замечания») |
 | `metrics.address` | `host:port` | listen-адрес HTTP-сервера метрик; **без схемы**, отдельный от `proxy.address` |
 | `pool.address` | `host:port` | listen-адрес TCP-сервера пула (сюда приходят туннели) |
 | `pool.apiAddress` | `host:port` | listen-адрес HTTP API пула (сюда приходят регистрации); **без схемы** |
@@ -72,7 +75,8 @@
   },
   "target": {
     "address": "http://127.0.0.1:11434",
-    "models": ["llama3:8b", "qwen2.5-coder:7b"]
+    "models": ["llama3:8b", "qwen2.5-coder:7b"],
+    "responseHeaderTimeout": "5m"
   }
 }
 ```
@@ -86,6 +90,7 @@
 | `pool.tunnels` | int | сколько туннелей держать одновременно; должно быть `> 0` |
 | `target.address` | URL | URL локального inference-бэкенда: Ollama или OpenAI-совместимый сервер |
 | `target.models` | `[]string` | модели, которые коннектор объявляет и по которым маршрутизируется; их объединение gateway отдаёт через `GET /api/tags` и `GET /v1/models` |
+| `target.responseHeaderTimeout` | длительность | сколько коннектор ждёт первый байт ответа от бэкенда, Go-длительность (например `5m` или `300s`); по умолчанию `30s`. Поднимайте для медленных моделей, когда клиенты шлют `stream:false` (см. «Общие замечания») |
 
 ## Общие замечания
 
@@ -102,3 +107,11 @@
   маршрутизация идёт по имени модели из тела запроса. Объединение `target.models`
   всех коннекторов gateway отдаёт через `GET /api/tags` и `GET /v1/models`
   (см. [`api.md`](api.md)).
+- Два таймаута работают в паре. `target.responseHeaderTimeout` (коннектор) ограничивает
+  ожидание первого байта ответа от бэкенда, а `proxy.responseIdleTimeout` (gateway) —
+  ожидание любого байта от коннектора. При `stream:false` бэкенд не отдаёт ничего, пока
+  не завершится вся генерация, поэтому медленная модель может привести к `502` у клиента,
+  хотя бэкенд исправен. Поднимайте оба значения и держите `proxy.responseIdleTimeout`
+  выше `target.responseHeaderTimeout` — иначе первым сдаётся gateway. Именно поэтому в
+  поставляемых конфигах стоят `5m`/`10m`. Обычно надёжнее отправлять запросы со
+  `stream:true`: бэкенд сразу отдаёт заголовки, и долгая генерация не обрывается.

@@ -60,8 +60,11 @@ With an empty pool (`centaur_gateway_tunnels{state="ready"}` is zero) both endpo
 
 The Gateway passes responses through without buffering: each chunk is flushed to the
 client as soon as it arrives from the connector (`FlushInterval: -1` on both proxies),
-and the tunnel response is read without a deadline. A long generation is therefore not
-cut short, and NDJSON/SSE output arrives incrementally—exactly as with the backend directly.
+and the tunnel response is read under an idle timeout (60 seconds): the deadline is
+reset on every read, so a long generation that keeps streaming is never cut short and
+NDJSON/SSE output arrives incrementally—exactly as with the backend directly. A connector
+that stops answering for 60 seconds (a stuck or dead connector) fails the request with
+`502` instead of leaving the client hanging until its own timeout.
 
 - `stream` is `true` by default for `/api/generate` and `/api/chat` (NDJSON); set
   `"stream": false` to get a single JSON document.
@@ -70,6 +73,9 @@ cut short, and NDJSON/SSE output arrives incrementally—exactly as with the bac
 - A stream occupies its one-shot tunnel until the response ends, so concurrent streams
   are limited by `pool.tunnels`; requests beyond that limit receive `503`.
 - If the client disconnects, the Gateway closes the tunnel and frees the slot.
+- A stream is bounded by an idle timeout, not by a total duration: a slow but steady
+  generation runs to completion, while 60 seconds without a single byte fails the request
+  with `502` (before the response starts) or aborts the already-started stream.
 - Request bodies are still read in full before routing (to extract the model), so only
   responses are streamed.
 - `centaur_gateway_request_duration_seconds` includes the whole stream duration.

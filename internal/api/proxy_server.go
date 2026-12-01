@@ -26,7 +26,10 @@ type ProxyServer struct {
 // NewProxyServer creates the client-facing proxy server bound to proxyAddress.
 // poolApiAddress and poolAddress are the tunnel pool's registration API and TCP
 // server; apiKeys are the accepted connector API keys.
-func NewProxyServer(proxyAddress, poolApiAddress, poolAddress string, apiKeys []string) *ProxyServer {
+//
+// responseIdle is the idle deadline for reading a tunnel response (see
+// proxy.responseIdleTimeout); a value <= 0 falls back to the default.
+func NewProxyServer(proxyAddress, poolApiAddress, poolAddress string, apiKeys []string, responseIdle time.Duration) *ProxyServer {
 	mux := http.NewServeMux()
 	server := ProxyServer{
 		httpServer: &http.Server{
@@ -38,7 +41,7 @@ func NewProxyServer(proxyAddress, poolApiAddress, poolAddress string, apiKeys []
 			IdleTimeout: idleTimeout,
 		},
 	}
-	server.tunnelService = tunnel.NewService(poolApiAddress, poolAddress, apiKeys)
+	server.tunnelService = tunnel.NewService(poolApiAddress, poolAddress, apiKeys, responseIdle)
 	mux.HandleFunc("/", server.tunnelService.Handle)
 	return &server
 }

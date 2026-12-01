@@ -35,7 +35,7 @@ func freeListenAddr(t *testing.T) string {
 // its own address (separate from proxy.address) and serves the Prometheus
 // exposition.
 func TestMetricsServerServesOnItsOwnPort(t *testing.T) {
-	service := tunnel.NewService("127.0.0.1:0", "127.0.0.1:0", nil)
+	service := tunnel.NewService("127.0.0.1:0", "127.0.0.1:0", nil, 0)
 	server := NewMetricsServer(freeListenAddr(t), service.MetricsHandler())
 
 	served := make(chan struct{})

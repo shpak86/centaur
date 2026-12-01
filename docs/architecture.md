@@ -38,7 +38,7 @@ The pool avoids handing out dead tunnels:
 
 Without these checks, tunnels belonging to a crashed connector would remain marked as ready, be handed to clients, and fail with `502` when writing to the closed connection. The number removed is exposed as `centaur_gateway_tunnel_stale_total`.
 
-One case cannot be detected this way: a silent network failure with no FIN/RST (a “black hole”). It is detected only by TCP keepalive on the tunnel server (30-second interval, about 5 minutes to detect), so a request sent through such a tunnel may end with `502`.
+One case cannot be detected this way: a silent network failure with no FIN/RST (a “black hole”). It is detected only by TCP keepalive on the tunnel server (30-second interval, about 5 minutes to detect), so a request sent through such a tunnel may end with `502`. A connector that is reachable but stops responding (an application hang that keepalive cannot see, because the OS keeps ACKing the probes) is caught by the response read idle timeout instead: without a single response byte for `proxy.responseIdleTimeout` (60 seconds by default) the request fails with `502` while the client is still listening, and a long generation that keeps streaming is not cut short. The connector's own wait for the backend's first byte is bounded by `target.responseHeaderTimeout` (30 seconds by default); raise both together for a slow backend that sends nothing until the whole generation is done (`stream:false`) — see [`configuration.md`](configuration.md).
 
 ## Model list
 

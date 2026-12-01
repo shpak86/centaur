@@ -112,7 +112,7 @@ func TestServeHoldsConfiguredTunnels(t *testing.T) {
 		opened <- conn
 	})
 
-	client := NewClient(register.URL, tunnelAddr, "http://127.0.0.1:1", apiKey, []string{"m"}, tunnels)
+	client := NewClient(register.URL, tunnelAddr, "http://127.0.0.1:1", apiKey, []string{"m"}, tunnels, 0)
 	startClient(t, client)
 
 	seen := make(map[net.Conn]struct{}, tunnels)
@@ -203,7 +203,7 @@ func TestServeProxiesTunnelRequestToOllama(t *testing.T) {
 		}
 	})
 
-	client := NewClient(register.URL, tunnelAddr, target.URL, apiKey, []string{"m"}, 1)
+	client := NewClient(register.URL, tunnelAddr, target.URL, apiKey, []string{"m"}, 1, 0)
 	startClient(t, client)
 
 	select {
@@ -304,7 +304,7 @@ func TestServeProxiesOpenAIRequest(t *testing.T) {
 		}
 	})
 
-	client := NewClient(register.URL, tunnelAddr, target.URL, apiKey, []string{"m"}, 1)
+	client := NewClient(register.URL, tunnelAddr, target.URL, apiKey, []string{"m"}, 1, 0)
 	startClient(t, client)
 
 	select {
@@ -332,5 +332,28 @@ func TestServeProxiesOpenAIRequest(t *testing.T) {
 		}
 	case <-time.After(testTimeout):
 		t.Fatal("target did not receive the request")
+	}
+}
+
+// TestNewClientResponseHeaderTimeout checks that NewClient honors an explicit
+// backend response-header timeout and falls back to the default otherwise.
+func TestNewClientResponseHeaderTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		in   time.Duration
+		want time.Duration
+	}{
+		{"explicit", 5 * time.Minute, 5 * time.Minute},
+		{"zero falls back to default", 0, defaultResponseHeaderTimeout},
+		{"negative falls back to default", -time.Second, defaultResponseHeaderTimeout},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("http://127.0.0.1:1", "127.0.0.1:2", "http://127.0.0.1:3", "k", []string{"m"}, 1, tc.in)
+			if got := client.transport.ResponseHeaderTimeout; got != tc.want {
+				t.Fatalf("ResponseHeaderTimeout = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

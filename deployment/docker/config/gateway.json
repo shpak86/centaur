@@ -3,7 +3,8 @@
     "level": "info"
   },
   "proxy": {
-    "address": "0.0.0.0:18180"
+    "address": "0.0.0.0:18180",
+    "responseIdleTimeout": "10m"
   },
   "metrics": {
     "address": "0.0.0.0:18183"

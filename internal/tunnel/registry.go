@@ -93,7 +93,7 @@ func (r *Registry) Bind(id string, conn *net.TCPConn) error {
 		return errors.New("unable to bind tunnel id: " + id)
 	}
 	tunnel.Conn = conn
-	slog.Debug("Bind conn", "id", id, "conn", conn.RemoteAddr().String())
+	slog.Info("Bind conn", "id", id, "conn", conn.RemoteAddr().String())
 	return nil
 }
 

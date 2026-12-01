@@ -42,9 +42,9 @@ func (t *Tunnel) Close() {
 // writes a response to a request. So any data present at rest means the tunnel
 // is no longer what it claims to be and must not be handed to a client.
 //
-// A read deadline in the past (pastDeadline) does not work for the probe:
-// internal/poll checks the deadline before the syscall, so a dead socket
-// answers exactly like a live one.
+// A read deadline in the past does not work for the probe: internal/poll checks
+// the deadline before the syscall, so a dead socket answers exactly like a live
+// one.
 //
 // A break without FIN/RST (a "black hole") is invisible to the probe; it is
 // caught by the TCP keepalive enabled by the tunnel server (see

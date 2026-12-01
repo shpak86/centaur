@@ -48,6 +48,12 @@ type TargetConfiguration struct {
 	// connector proxies tunnel requests to.
 	Address string   `json:"address"`
 	Models  []string `json:"models"`
+	// ResponseHeaderTimeout is how long to wait for the backend's first
+	// response byte, as a Go duration string (for example "5m"). Empty means
+	// the built-in default (30s). Raise it for slow models when the client
+	// sends stream:false: the backend then sends nothing until the whole
+	// generation is done, so the request would otherwise fail with 502.
+	ResponseHeaderTimeout string `json:"responseHeaderTimeout"`
 }
 
 func loadConfig(path string) (ClientConfiguration, error) {
@@ -84,6 +90,8 @@ func validateConfig(config ClientConfiguration) error {
 		return fmt.Errorf("target.address is required")
 	case !isURL(config.Target.Address):
 		return fmt.Errorf("target.address must be an URL with scheme like http://127.0.0.1:11434, got %q", config.Target.Address)
+	case config.Target.ResponseHeaderTimeout != "" && !isDuration(config.Target.ResponseHeaderTimeout):
+		return fmt.Errorf("target.responseHeaderTimeout must be a duration like 5m or 300s, got %q", config.Target.ResponseHeaderTimeout)
 	case config.Pool.Tunnels <= 0:
 		return fmt.Errorf("pool.tunnels must be positive, got %d", config.Pool.Tunnels)
 	}
@@ -94,6 +102,12 @@ func validateConfig(config ClientConfiguration) error {
 func isURL(address string) bool {
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme != "" && u.Host != ""
+}
+
+// isDuration reports whether s parses as a Go duration (for example "5m").
+func isDuration(s string) bool {
+	_, err := time.ParseDuration(s)
+	return err == nil
 }
 
 func prepareLogger(config LoggerConfiguration) error {
@@ -133,6 +147,17 @@ func main() {
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// target.responseHeaderTimeout is pre-validated by validateConfig, so a
+	// parse error here is impossible in practice.
+	var responseHeaderTimeout time.Duration
+	if config.Target.ResponseHeaderTimeout != "" {
+		responseHeaderTimeout, err = time.ParseDuration(config.Target.ResponseHeaderTimeout)
+		if err != nil {
+			slog.Error("Parse target.responseHeaderTimeout", "error", err)
+			os.Exit(1)
+		}
+	}
+
 	client := tunnel.NewClient(
 		config.Pool.ApiAddress,
 		config.Pool.Address,
@@ -140,6 +165,7 @@ func main() {
 		config.Pool.ApiKey,
 		config.Target.Models,
 		config.Pool.Tunnels,
+		responseHeaderTimeout,
 	)
 	slog.Info("connector started",
 		"poolApiAddress", config.Pool.ApiAddress,

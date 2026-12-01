@@ -22,6 +22,12 @@ const (
 	registerTimeout = 10 * time.Second
 	// dialTimeout limits connecting to the tunnel server.
 	dialTimeout = 5 * time.Second
+	// defaultResponseHeaderTimeout is how long the connector waits for the
+	// first response byte from the local backend before failing the request
+	// with 502. With stream:false the backend sends nothing until the whole
+	// generation is done, so a slow model needs this raised — see
+	// target.responseHeaderTimeout in the connector configuration.
+	defaultResponseHeaderTimeout = 30 * time.Second
 )
 
 // Client is the connector side: it holds the configured number of tunnels open
@@ -42,7 +48,15 @@ type Client struct {
 // NewClient creates a connector client. apiAddr is the pool registration API,
 // tunnelAddr is the pool's TCP server, targetAddr is the local Ollama to proxy
 // to, and tunnels is the number of tunnels to hold open.
-func NewClient(apiAddr, tunnelAddr, targetAddr, apiKey string, models []string, tunnels int) *Client {
+//
+// responseHeaderTimeout bounds the wait for the local backend's first response
+// byte (see target.responseHeaderTimeout). A value <= 0 falls back to
+// defaultResponseHeaderTimeout.
+func NewClient(apiAddr, tunnelAddr, targetAddr, apiKey string, models []string, tunnels int, responseHeaderTimeout time.Duration) *Client {
+	if responseHeaderTimeout <= 0 {
+		responseHeaderTimeout = defaultResponseHeaderTimeout
+	}
+
 	client := Client{
 		apiAddr:    apiAddr,
 		tunnelAddr: tunnelAddr,
@@ -54,7 +68,7 @@ func NewClient(apiAddr, tunnelAddr, targetAddr, apiKey string, models []string, 
 			MaxIdleConns:          100,
 			MaxIdleConnsPerHost:   100,
 			IdleConnTimeout:       90 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: responseHeaderTimeout,
 		},
 	}
 	client.ctx, client.cancel = context.WithCancel(context.Background())
