@@ -17,7 +17,7 @@ import (
 // newTestService assembles a Service without starting the servers: NewService
 // only constructs objects, which is enough to test Handle.
 func newTestService() *Service {
-	return NewService("127.0.0.1:0", "127.0.0.1:0", nil)
+	return NewService("127.0.0.1:0", "127.0.0.1:0", nil, 0)
 }
 
 func TestHandleRootHealth(t *testing.T) {
@@ -337,6 +337,144 @@ func TestRoundTripRoutesLargeBody(t *testing.T) {
 	}
 }
 
+// TestRoundTripTimesOutOnStalledConnector: a connector that reads the request but
+// never answers must not block the gateway forever. Before the response idle
+// timeout such a request hung until the client's own timeout, and the gateway
+// logged the i/o timeout only after the client had already disconnected; now
+// RoundTrip fails on its own, so Handle answers 502 while the client is still
+// listening.
+func TestRoundTripTimesOutOnStalledConnector(t *testing.T) {
+	const model = "llama3:8b"
+
+	registry := NewRegistry(nil)
+	id := registry.Register([]string{model})
+	conn, clientConn := newTCPConn(t)
+	if err := registry.Bind(id, conn); err != nil {
+		t.Fatalf("Bind() error = %v", err)
+	}
+
+	// The connector reads the request in full and then stalls: it never writes a
+	// response and never closes the connection. This is an application hang, which
+	// TCP keepalive cannot see — the OS keeps ACKing the probes.
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		req, err := http.ReadRequest(bufio.NewReader(clientConn))
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+	}()
+
+	const responseTimeout = 50 * time.Millisecond
+	transport := &tunnelTransport{registry: registry, responseTimeout: responseTimeout}
+	req := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"model":"`+model+`"}`))
+
+	start := time.Now()
+	resp, err := transport.RoundTrip(req)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("RoundTrip() error = nil, want a read timeout")
+	}
+	if !strings.Contains(err.Error(), "read response from tunnel") {
+		t.Fatalf("RoundTrip() error = %v, want a read-response error", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("RoundTrip() took %v, want it to fail within the idle timeout", elapsed)
+	}
+	<-read
+}
+
+// TestHandleStalledConnectorAnswersBadGateway is the end-to-end guarantee of the
+// reported bug: when the connector reads the request and then stalls, the client
+// must receive a prompt 502 instead of hanging until its own timeout.
+func TestHandleStalledConnectorAnswersBadGateway(t *testing.T) {
+	const model = "llama3:8b"
+
+	service := newTestService()
+	// Shorten the response idle timeout so the test does not wait for the real
+	// responseIdleTimeout. The proxy is rebuilt because it captured the old value.
+	service.responseTimeout = 50 * time.Millisecond
+	service.proxy = newTunnelProxy(service.registry, service.responseTimeout)
+
+	id := service.registry.Register([]string{model})
+	conn, clientConn := newTCPConn(t)
+	if err := service.registry.Bind(id, conn); err != nil {
+		t.Fatalf("Bind() error = %v", err)
+	}
+	go func() {
+		req, err := http.ReadRequest(bufio.NewReader(clientConn))
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+	}()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"model":"`+model+`"}`))
+
+	start := time.Now()
+	service.Handle(rec, req)
+	elapsed := time.Since(start)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadGateway)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("Handle() took %v, want a prompt 502", elapsed)
+	}
+}
+
+// TestRoundTripIdleTimeoutResetsOnData: the response idle timeout is reset by
+// every byte, so a slow but steady stream is not cut short even though its total
+// duration reaches the timeout.
+func TestRoundTripIdleTimeoutResetsOnData(t *testing.T) {
+	const model = "llama3:8b"
+
+	registry := NewRegistry(nil)
+	id := registry.Register([]string{model})
+	conn, clientConn := newTCPConn(t)
+	if err := registry.Bind(id, conn); err != nil {
+		t.Fatalf("Bind() error = %v", err)
+	}
+
+	go func() {
+		req, err := http.ReadRequest(bufio.NewReader(clientConn))
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+		// A chunk every 20ms, well under the 100ms idle timeout, so the total
+		// duration reaches the timeout while no single gap does.
+		io.WriteString(clientConn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+		for range 5 {
+			io.WriteString(clientConn, "5\r\nhello\r\n")
+			time.Sleep(20 * time.Millisecond)
+		}
+		io.WriteString(clientConn, "0\r\n\r\n")
+	}()
+
+	const responseTimeout = 100 * time.Millisecond
+	transport := &tunnelTransport{registry: registry, responseTimeout: responseTimeout}
+	req := httptest.NewRequest(http.MethodPost, "/api/generate", strings.NewReader(`{"model":"`+model+`"}`))
+
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip() error = %v, want a streamed response", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	if want := strings.Repeat("hello", 5); string(body) != want {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+}
+
 // TestSweepLoopDropsStaleTunnels: the background sweep drops the tunnel of a
 // killed connector on its own and terminates when the context is cancelled (which
 // is what Stop does).
@@ -362,5 +500,28 @@ func TestSweepLoopDropsStaleTunnels(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("sweepLoop did not stop on context cancel")
+	}
+}
+
+// TestNewServiceResponseIdleTimeout checks that NewService honors an explicit
+// response idle timeout and falls back to the default otherwise.
+func TestNewServiceResponseIdleTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		in   time.Duration
+		want time.Duration
+	}{
+		{"explicit", 5 * time.Minute, 5 * time.Minute},
+		{"zero falls back to default", 0, responseIdleTimeout},
+		{"negative falls back to default", -time.Second, responseIdleTimeout},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			service := NewService("127.0.0.1:0", "127.0.0.1:0", nil, tc.in)
+			if got := service.responseTimeout; got != tc.want {
+				t.Fatalf("responseTimeout = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

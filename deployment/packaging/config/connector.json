@@ -12,6 +12,7 @@
     "address": "http://127.0.0.1:11434",
     "models": [
       "llama3.2:1b"
-    ]
+    ],
+    "responseHeaderTimeout": "5m"
   }
 }

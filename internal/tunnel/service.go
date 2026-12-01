@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -19,18 +20,30 @@ import (
 )
 
 // requestWriteTimeout limits writing the request into a tunnel: if the connector
-// is not reading (a dead tunnel), we do not wait forever. Reading the response
-// has no deadline, so as not to cut short long streaming responses from Ollama.
+// is not reading (a dead tunnel), we do not wait forever.
 const requestWriteTimeout = 30 * time.Second
+
+// responseIdleTimeout is the default limit on how long the gateway waits for
+// the connector to produce response bytes. It is an idle timeout, not a total
+// budget: the read deadline is reset before every read, so a long generation
+// that keeps streaming is never cut short, while a connector that never answers
+// (or stalls mid-stream) fails the request with 502 instead of leaving the
+// client hanging until its own timeout. It is deliberately above the connector's
+// default ResponseHeaderTimeout (30s) for the local backend: a healthy connector
+// bounds its own wait for the backend's first byte, so only a stuck connector
+// reaches this deadline.
+//
+// It can be overridden with proxy.responseIdleTimeout. When the connector's
+// target.responseHeaderTimeout is raised for a slow non-streaming backend, this
+// value must be raised above it as well — otherwise the gateway gives up first,
+// because a stream:false backend sends no bytes until the whole generation ends.
+const responseIdleTimeout = 60 * time.Second
 
 // sweepInterval is the period of the background sweep of dead tunnels from the
 // registry. The hot path is protected by the probe in Acquire, so the interval
 // affects only the honesty of the pool state metric and the lifetime of dead
 // connection descriptors.
 const sweepInterval = 5 * time.Second
-
-// pastDeadline is a deadline in the past: it unblocks a blocked read.
-var pastDeadline = time.Unix(1, 0)
 
 // errNoTunnel is returned when the pool has no free tunnels.
 var errNoTunnel = errors.New("no free tunnel")
@@ -53,12 +66,18 @@ type Service struct {
 	// sweepEvery is the dead-tunnel sweep period; it equals sweepInterval in
 	// normal operation and is shortened in tests.
 	sweepEvery time.Duration
+	// responseTimeout is the idle deadline for reading a tunnel response; it
+	// equals responseIdleTimeout in normal operation and is shortened in tests.
+	responseTimeout time.Duration
 }
 
 // NewService creates a tunnel-pool service listening on apiAddr (the
 // registration HTTP API) and tunnelAddr (the TCP pool). apiKeys is the list of
 // accepted connector API keys.
-func NewService(apiAddr, tunnelAddr string, apiKeys []string) *Service {
+//
+// responseIdle is the idle deadline for reading a tunnel response (see
+// proxy.responseIdleTimeout). A value <= 0 falls back to responseIdleTimeout.
+func NewService(apiAddr, tunnelAddr string, apiKeys []string, responseIdle time.Duration) *Service {
 	httpOps := httpServerOps{
 		Address:           apiAddr,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -73,14 +92,17 @@ func NewService(apiAddr, tunnelAddr string, apiKeys []string) *Service {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	service := Service{sweepEvery: sweepInterval}
+	if responseIdle <= 0 {
+		responseIdle = responseIdleTimeout
+	}
+	service := Service{sweepEvery: sweepInterval, responseTimeout: responseIdle}
 	service.ctx, service.cancel = context.WithCancel(context.Background())
 	service.metrics = metrics.New()
 	service.registry = NewRegistry(service.metrics)
 	authManager := NewAuthManager(apiKeys)
 	service.apiServer = NewApiServer(httpOps, authManager, service.registry)
 	service.tunnelServer = NewTunnelServer(tunnelOps, service.registry)
-	service.proxy = newTunnelProxy(service.registry)
+	service.proxy = newTunnelProxy(service.registry, service.responseTimeout)
 	return &service
 }
 
@@ -88,7 +110,7 @@ func NewService(apiAddr, tunnelAddr string, apiKeys []string) *Service {
 // httputil.ReverseProxy parses the incoming request and re-serializes it itself
 // (streaming the body), so neither hijacking the client connection nor manual
 // HTTP parsing is needed.
-func newTunnelProxy(registry *Registry) *httputil.ReverseProxy {
+func newTunnelProxy(registry *Registry, responseTimeout time.Duration) *httputil.ReverseProxy {
 	// The address is fictitious: the transport always dials the tunnel socket
 	// anyway, but ReverseProxy requires an absolute URL.
 	target := &url.URL{Scheme: "http", Host: "tunnel"}
@@ -101,7 +123,7 @@ func newTunnelProxy(registry *Registry) *httputil.ReverseProxy {
 		// For Ollama's NDJSON streaming: flush every chunk immediately.
 		FlushInterval: -1,
 
-		Transport: &tunnelTransport{registry: registry},
+		Transport: &tunnelTransport{registry: registry, responseTimeout: responseTimeout},
 
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, errNoTunnel) {
@@ -126,6 +148,26 @@ func newTunnelProxy(registry *Registry) *httputil.ReverseProxy {
 // happens to the client connection.
 type tunnelTransport struct {
 	registry *Registry
+	// responseTimeout is the idle deadline for reading the response: the read
+	// deadline is reset before every read (see idleReader). Zero disables it.
+	responseTimeout time.Duration
+}
+
+// idleReader resets the read deadline before every read from the tunnel, so
+// responseTimeout applies to the whole response — headers and body — as an idle
+// timeout: every byte that arrives resets it. A long stream that keeps producing
+// data is therefore never cut short, while a stalled connector fails the read
+// instead of blocking the gateway (and thus the client) indefinitely.
+type idleReader struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	if err := r.conn.SetReadDeadline(time.Now().Add(r.timeout)); err != nil {
+		return 0, err
+	}
+	return r.conn.Read(p)
 }
 
 func (t *tunnelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -145,9 +187,10 @@ func (t *tunnelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	// The client may have disconnected while we wait for the response: close the
-	// tunnel to unblock the read and avoid losing the connection.
+	// tunnel to unblock the read instead of waiting for the idle timeout. The
+	// tunnel is single-use, so closing it is what we would do anyway.
 	stopWatch := context.AfterFunc(req.Context(), func() {
-		tunnel.Conn.SetReadDeadline(pastDeadline)
+		tunnel.Close()
 	})
 	defer stopWatch()
 
@@ -172,7 +215,14 @@ func (t *tunnelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		"model", model,
 	)
 
-	resp, err := http.ReadResponse(bufio.NewReader(tunnel.Conn), req)
+	// Reading the response is bounded by an idle timeout: a long generation that
+	// keeps streaming is not cut short, but a connector that stops answering
+	// fails here with 502 (see responseIdleTimeout) instead of hanging the client.
+	var reader io.Reader = tunnel.Conn
+	if t.responseTimeout > 0 {
+		reader = idleReader{conn: tunnel.Conn, timeout: t.responseTimeout}
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(reader), req)
 	if err != nil {
 		tunnel.Close()
 		return nil, fmt.Errorf("read response from tunnel: %w", err)
