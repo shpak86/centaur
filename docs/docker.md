@@ -64,7 +64,7 @@ openssl rand -hex 16   # paste the same value into both files
 Two things differ from the host templates in [`deployment/packaging/config`](../deployment/packaging/config):
 
 - the Gateway **listens on `0.0.0.0`** (`proxy.address`, `pool.address`, `pool.apiAddress`, `metrics.address`). Addresses bound to `127.0.0.1` are unreachable through `-p`, because the published port forwards to the container's external interface;
-- the connector **dials the Gateway at the address from its own config** (`gateway.example.com:18181` in the template — replace it with the real host) and **Ollama through `host.docker.internal`**, which works on Docker Desktop out of the box and needs `--add-host` on Linux.
+- the connector **dials the Gateway at the address from its own config** (`pool.address` is the Gateway host, with `pool.apiPort`/`pool.tunnelPort` giving the pool HTTP API and tunnel ports — replace the placeholder host with the real one) and **Ollama through `host.docker.internal`**, which works on Docker Desktop out of the box and needs `--add-host` on Linux.
 
 The pool key must match on both sides: every value of the Gateway's `pool.keys` is accepted, the connector sends its `pool.key`. A mismatch leaves the connector retrying `register tunnel: unexpected status "403 Forbidden"` and the pool without tunnels, so clients receive `503`.
 
@@ -89,8 +89,9 @@ The pool key must match on both sides: every value of the Gateway's `pool.keys` 
 {
   "logger": { "level": "info" },
   "pool": {
-    "address": "gateway.example.com:18181",
-    "apiAddress": "http://gateway.example.com:18182",
+    "address": "gateway.example.com",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "<pool-key>",
     "tunnels": 4
   },
@@ -101,7 +102,7 @@ The pool key must match on both sides: every value of the Gateway's `pool.keys` 
 }
 ```
 
-The template ships `gateway.example.com` as a placeholder: `pool.address` is a bare `host:port` of the Gateway and `pool.apiAddress` is a URL of the same host, so both have to be replaced with the address where the Gateway is reachable from the connector machine.
+The template ships `gateway.example.com` as a placeholder: `pool.address` is the Gateway host (no port), and `pool.apiPort`/`pool.tunnelPort` are its pool HTTP API and tunnel ports, so replace the host with the address where the Gateway is reachable from the connector machine.
 
 `target.models` must list only the models actually pulled in Ollama: the Gateway routes by the model name in the request body and answers `503` when no tunnel advertises it.
 
@@ -153,7 +154,7 @@ docker run -d --name centaur-connector \
   centaur-connector:local
 ```
 
-With `--network=host` the container shares the host network namespace, so the ordinary host-level addresses work: `pool.address: "127.0.0.1:18181"`, `pool.apiAddress: "http://127.0.0.1:18182"`, `target.address: "http://127.0.0.1:11434"`. This is the simplest option on a Linux workstation and requires no changes to Ollama. `--network=host` is Linux-only.
+With `--network=host` the container shares the host network namespace, so the ordinary host-level addresses work: `pool.address: "127.0.0.1"` (with `pool.apiPort: 18182` and `pool.tunnelPort: 18181`), `target.address: "http://127.0.0.1:11434"`. This is the simplest option on a Linux workstation and requires no changes to Ollama. `--network=host` is Linux-only.
 
 ### Ollama on the host, bridge network
 
@@ -167,7 +168,7 @@ docker run -d --name centaur-connector \
 - macOS and Windows: `host.docker.internal` already resolves to the host and reaches services bound to the host's loopback, so `target.address: "http://host.docker.internal:11434"` works as is.
 - Linux: `host.docker.internal` resolves to the `docker0` address, so Ollama must listen on all interfaces — run it with `OLLAMA_HOST=0.0.0.0:11434` (or `OLLAMA_HOST=0.0.0.0` in the launchd/systemd unit). If it stays on `127.0.0.1:11434`, the connector logs `Ollama proxy error ... connection refused` and clients receive `502`, so use `--network=host` instead.
 
-The connector dials the Gateway the same way: `pool.address: "host.docker.internal:18181"`, `pool.apiAddress: "http://host.docker.internal:18182"` when the Gateway runs on the host itself.
+The connector dials the Gateway the same way: `pool.address: "host.docker.internal"` (with `pool.apiPort: 18182` and `pool.tunnelPort: 18181`) when the Gateway runs on the host itself.
 
 ### Remote Gateway
 
@@ -175,8 +176,9 @@ Nothing special: put the reachable address into the config, no flags or extra ho
 
 ```json
 "pool": {
-  "address": "gateway.example.com:18181",
-  "apiAddress": "http://gateway.example.com:18182"
+  "address": "gateway.example.com",
+  "apiPort": 18182,
+  "tunnelPort": 18181
 }
 ```
 
@@ -184,11 +186,13 @@ Nothing special: put the reachable address into the config, no flags or extra ho
 
 The connector can also reach Ollama over a user-defined network instead of the host: create it with `docker network create centaur`, run the Ollama container on it, and point `target.address` at the container name, for example `http://ollama:11434`. No `host.docker.internal` involved.
 
-| Gateway | Ollama | `pool.address` / `pool.apiAddress` | `target.address` |
+| Gateway | Ollama | `pool.address` | `target.address` |
 | --- | --- | --- | --- |
-| host | host | `host.docker.internal:18181` / `http://host.docker.internal:18182` | `http://host.docker.internal:11434` |
-| remote host | host | `gateway.example.com:18181` / `http://gateway.example.com:18182` | `http://host.docker.internal:11434` |
+| host | host | `host.docker.internal` | `http://host.docker.internal:11434` |
+| remote host | host | `gateway.example.com` | `http://host.docker.internal:11434` |
 | any | container | unchanged | `http://ollama:11434` |
+
+`pool.address` holds only the Gateway host; `pool.apiPort`/`pool.tunnelPort` keep their default ports (18182/18181) in every row.
 
 `--add-host=host.docker.internal:host-gateway` is required on Linux for every `host.docker.internal` entry in the table and is harmless on Docker Desktop.
 

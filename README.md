@@ -101,8 +101,9 @@ centaur-linux-amd64/
     {
       "logger": { "level": "info" },
       "pool": {
-        "address": "gateway.lan:18181",
-        "apiAddress": "http://gateway.lan:18182",
+        "address": "gateway.lan",
+        "apiPort": 18182,
+        "tunnelPort": 18181,
         "key": "CHANGE_ME",
         "tunnels": 4
       },
@@ -113,7 +114,7 @@ centaur-linux-amd64/
     }
     ```
 
-    Replace `CHANGE_ME` with the same random value in both files (`openssl rand -hex 16`) and list in `models` only the models that are actually pulled in Ollama. The files contain the pool key, hence `0640 root:centaur` and `0750` on the directory. The packaged defaults listen on loopback, so switch `proxy.address`, `pool.address`, and `pool.apiAddress` to `0.0.0.0` (as above) or to the LAN address when clients and connectors come from other hosts.
+    On the connector side `pool.address` is the Gateway host (name or IP, no port); `pool.apiPort` and `pool.tunnelPort` must match the Gateway's `pool.apiAddress` and `pool.address` ports. Replace `CHANGE_ME` with the same random value in both files (`openssl rand -hex 16`) and list in `models` only the models that are actually pulled in Ollama. The files contain the pool key, hence `0640 root:centaur` and `0750` on the directory. The packaged defaults listen on loopback, so switch the Gateway's `proxy.address`, `pool.address`, and `pool.apiAddress` to `0.0.0.0` (as above) or to the LAN address when clients and connectors come from other hosts.
 
 1. Enable and start the services:
     ```sh
@@ -152,7 +153,7 @@ docker run -d --name centaur-gateway \
 
 # On the machine with Ollama
 cp deployment/docker/config/connector.json config/
-# set the Gateway address in pool.address/pool.apiAddress,
+# set the Gateway host in pool.address (pool.apiPort/pool.tunnelPort are its ports),
 # list in target.models only the models pulled in Ollama
 docker build -f deployment/docker/connector.Dockerfile -t centaur-connector:local .
 docker run -d --name centaur-connector \

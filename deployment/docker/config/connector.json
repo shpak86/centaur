@@ -3,8 +3,9 @@
     "level": "info"
   },
   "pool": {
-    "address": "127.0.0.1:18181",
-    "apiAddress": "http://127.0.0.1:18182",
+    "address": "gateway",
+    "tunnelPort": 18181,
+    "apiPort": 18182,
     "key": "CHANGE_ME",
     "tunnels": 4
   },

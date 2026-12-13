@@ -27,8 +27,9 @@
 | gateway | `pool.address` | listen-адрес TCP-сервера пула (сюда приходят туннели) |
 | gateway | `pool.apiAddress` | listen-адрес HTTP API пула; **без схемы** |
 | gateway | `pool.keys` | API-ключи коннекторов, которым разрешена регистрация |
-| connector | `pool.address` | адрес TCP-сервера пула gateway |
-| connector | `pool.apiAddress` | URL HTTP API пула; **со схемой** (`http://...`) |
+| connector | `pool.address` | хост gateway (имя или IP, без порта) |
+| connector | `pool.apiPort` | порт HTTP API пула gateway |
+| connector | `pool.tunnelPort` | порт TCP-туннелей gateway |
 | connector | `pool.key` | API-ключ коннектора — должен быть в `pool.keys` gateway |
 | connector | `pool.tunnels` | сколько туннелей держать одновременно (`> 0`) |
 | connector | `target.address` | URL локального inference-бэкенда (Ollama или OpenAI-совместимый) |
@@ -68,8 +69,9 @@
 {
   "logger": { "level": "info" },
   "pool": {
-    "address": "127.0.0.1:18181",
-    "apiAddress": "http://127.0.0.1:18182",
+    "address": "127.0.0.1",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "<api-key>",
     "tunnels": 4
   },
@@ -84,8 +86,9 @@
 | Поле | Тип | Смысл |
 | --- | --- | --- |
 | `logger.level` | string | уровень логов: `debug`, `info`, `warn`, `error` |
-| `pool.address` | `host:port` | адрес TCP-сервера пула gateway |
-| `pool.apiAddress` | URL | URL HTTP API пула; **со схемой** (`http://...`) |
+| `pool.address` | string | хост gateway (имя или IP, без порта) |
+| `pool.apiPort` | int | порт HTTP API пула gateway — порт `pool.apiAddress` на gateway |
+| `pool.tunnelPort` | int | порт TCP-туннелей gateway — порт `pool.address` на gateway |
 | `pool.key` | string | API-ключ коннектора; должен входить в `pool.keys` gateway |
 | `pool.tunnels` | int | сколько туннелей держать одновременно; должно быть `> 0` |
 | `target.address` | URL | URL локального inference-бэкенда: Ollama или OpenAI-совместимый сервер |
@@ -95,9 +98,12 @@
 ## Общие замечания
 
 - `pool.*` на двух сторонах означает разное: gateway **слушает** на
-  `pool.address`/`pool.apiAddress`, коннектор **ходит** по ним.
-- `pool.apiAddress` у коннектора требует схему, у gateway — наоборот, listen-адрес
-  без схемы. Оба бинарника проверяют это при старте и падают с внятной ошибкой,
+  `pool.address`/`pool.apiAddress` (оба — `host:port`), коннектор **ходит** к
+  gateway по `pool.address` (только хост) вместе с `pool.tunnelPort` и `pool.apiPort`.
+- Адреса туннеля и API коннектор собирает сам (`pool.address` плюс
+  `pool.tunnelPort`/`pool.apiPort`), поэтому его `pool.address` — хост без порта.
+  У gateway `pool.address`/`pool.apiAddress` — это listen-адреса (`host:port`, без
+  схемы). Оба бинарника проверяют это при старте и падают с внятной ошибкой,
   поэтому молча скопировать конфиг с одной стороны на другую не получится.
 - `pool.key` коннектора должен точно совпадать с одним из `pool.keys` gateway,
   иначе регистрация вернёт `403 Forbidden`, а коннектор будет переподключаться

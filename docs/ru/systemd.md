@@ -83,8 +83,9 @@ sudo systemctl enable --now centaur-gateway
 - `Restart=always`, `RestartSec=5s`: `Serve()` сам не завершается, поэтому любой
   выход стоит перезапустить; при битом конфиге срабатывает лимит запусков
   systemd и цикла перезапусков не будет;
-- открывает только исходящие соединения: TCP-туннели к `pool.address` и
-  HTTP-запросы к `pool.apiAddress` и `target.address`. Входящие порты не нужны.
+- открывает только исходящие соединения: TCP-туннели к gateway (`pool.address`
+  вместе с `pool.tunnelPort`) и HTTP-запросы к HTTP API пула (`pool.address`
+  вместе с `pool.apiPort`) и к `target.address`. Входящие порты не нужны.
 
 Оба юнита захарднены под процесс, которому нужны только сеть и journal:
 
@@ -127,8 +128,9 @@ Gateway нужен как минимум `pool.keys`; коннектор дол�
 ```json
 {
   "pool": {
-    "address": "gateway.lan:18181",
-    "apiAddress": "http://gateway.lan:18182",
+    "address": "gateway.lan",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "connector-key",
     "tunnels": 2
   },

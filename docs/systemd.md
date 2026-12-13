@@ -84,8 +84,9 @@ archives.
 - `Restart=always`, `RestartSec=5s`: `Serve()` never returns on its own, so any
   exit is worth a restart; invalid configuration still trips the systemd start
   limit and prevents a restart loop;
-- only opens outbound connections: TCP tunnels to `pool.address` and HTTP
-  requests to `pool.apiAddress` and `target.address`. No inbound ports are
+- only opens outbound connections: TCP tunnels to the Gateway (`pool.address`
+  with `pool.tunnelPort`) and HTTP requests to the Gateway pool API
+  (`pool.address` with `pool.apiPort`) and `target.address`. No inbound ports are
   needed.
 
 Both units are hardened for a process that only speaks the network and writes
@@ -131,8 +132,9 @@ keys and know where the Gateway and Ollama live:
 ```json
 {
   "pool": {
-    "address": "gateway.lan:18181",
-    "apiAddress": "http://gateway.lan:18182",
+    "address": "gateway.lan",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "connector-key",
     "tunnels": 2
   },
