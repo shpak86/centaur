@@ -64,7 +64,7 @@ openssl rand -hex 16   # одно и то же значение в оба фай
 Отличия от хостовых шаблонов в [`deployment/packaging/config`](../../deployment/packaging/config) два:
 
 - Gateway **слушает `0.0.0.0`** (`proxy.address`, `pool.address`, `pool.apiAddress`, `metrics.address`). Адрес `127.0.0.1` внутри контейнера недостижим через `-p`, потому что опубликованный порт ведёт на внешний интерфейс контейнера;
-- коннектор **ходит к Gateway по адресу из своего конфига** (`gateway:18181` в шаблоне — замените на реальный хост), а к Ollama — через `host.docker.internal`. На Docker Desktop это работает из коробки, на Linux нужен `--add-host`.
+- коннектор **ходит к Gateway по адресу из своего конфига** (`pool.address` — это хост Gateway, а `pool.apiPort`/`pool.tunnelPort` задают порты HTTP API пула и туннелей — замените хост-заглушку на реальный), а к Ollama — через `host.docker.internal`. На Docker Desktop это работает из коробки, на Linux нужен `--add-host`.
 
 Ключ пула должен совпадать: Gateway принимает любое значение из `pool.keys`, коннектор отправляет свой `pool.key`. При расхождении коннектор повторяет `register tunnel: unexpected status "403 Forbidden"`, пул остаётся без туннелей, а клиенты получают `503`.
 
@@ -89,8 +89,9 @@ openssl rand -hex 16   # одно и то же значение в оба фай
 {
   "logger": { "level": "info" },
   "pool": {
-    "address": "gateway:18181",
-    "apiAddress": "http://gateway:18182",
+    "address": "gateway",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "<ключ-пула>",
     "tunnels": 4
   },
@@ -101,7 +102,7 @@ openssl rand -hex 16   # одно и то же значение в оба фай
 }
 ```
 
-В шаблоне `gateway` — заглушка: `pool.address` — это `host:port` Gateway, а `pool.apiAddress` — URL того же хоста, поэтому оба значения нужно заменить на адрес, по которому Gateway доступен с машины коннектора.
+В шаблоне `gateway` — заглушка: `pool.address` — это хост Gateway (без порта), а `pool.apiPort`/`pool.tunnelPort` — его порты HTTP API пула и туннелей, поэтому замените хост на адрес, по которому Gateway доступен с машины коннектора.
 
 В `target.models` перечисляем только те модели, которые реально скачаны в Ollama: Gateway маршрутизирует по имени модели в теле запроса и отвечает `503`, если ни один туннель такую модель не объявил.
 
@@ -153,7 +154,7 @@ docker run -d --name centaur-connector \
   centaur-connector:local
 ```
 
-С `--network=host` контейнер использует сетевой namespace хоста, поэтому работают обычные адреса: `pool.address: "127.0.0.1:18181"`, `pool.apiAddress: "http://127.0.0.1:18182"`, `target.address: "http://127.0.0.1:11434"`. Для Linux-машины это самый простой вариант, менять настройки Ollama не нужно. `--network=host` есть только на Linux.
+С `--network=host` контейнер использует сетевой namespace хоста, поэтому работают обычные адреса: `pool.address: "127.0.0.1"` (при `pool.apiPort: 18182` и `pool.tunnelPort: 18181`), `target.address: "http://127.0.0.1:11434"`. Для Linux-машины это самый простой вариант, менять настройки Ollama не нужно. `--network=host` есть только на Linux.
 
 ### Ollama на хосте, bridge-сеть
 
@@ -167,7 +168,7 @@ docker run -d --name centaur-connector \
 - macOS и Windows: `host.docker.internal` уже указывает на хост и достаёт сервисы, слушающие loopback, так что `target.address: "http://host.docker.internal:11434"` работает как есть.
 - Linux: `host.docker.internal` — это адрес `docker0`, поэтому Ollama должен слушать все интерфейсы: запускайте с `OLLAMA_HOST=0.0.0.0:11434` (или `OLLAMA_HOST=0.0.0.0` в launchd/systemd-юните). Если Ollama остаётся на `127.0.0.1:11434`, коннектор пишет `Ollama proxy error ... connection refused`, а клиенты получают `502` — используйте `--network=host`.
 
-К Gateway коннектор ходит так же: `pool.address: "host.docker.internal:18181"`, `pool.apiAddress: "http://host.docker.internal:18182"`, если Gateway запущен на самом хосте.
+К Gateway коннектор ходит так же: `pool.address: "host.docker.internal"` (при `pool.apiPort: 18182` и `pool.tunnelPort: 18181`), если Gateway запущен на самом хосте.
 
 ### Удалённый Gateway
 
@@ -175,8 +176,9 @@ docker run -d --name centaur-connector \
 
 ```json
 "pool": {
-  "address": "gateway:18181",
-  "apiAddress": "http://gateway:18182"
+  "address": "gateway",
+  "apiPort": 18182,
+  "tunnelPort": 18181
 }
 ```
 
@@ -184,11 +186,13 @@ docker run -d --name centaur-connector \
 
 Коннектор может ходить к Ollama не через хост, а по пользовательской сети: создайте её через `docker network create centaur`, запустите в ней контейнер Ollama и укажите в `target.address` имя контейнера, например `http://ollama:11434`. `host.docker.internal` тут не нужен.
 
-| Gateway | Ollama | `pool.address` / `pool.apiAddress` | `target.address` |
+| Gateway | Ollama | `pool.address` | `target.address` |
 | --- | --- | --- | --- |
-| хост | хост | `host.docker.internal:18181` / `http://host.docker.internal:18182` | `http://host.docker.internal:11434` |
-| удалённый хост | хост | `gateway:18181` / `http://gateway:18182` | `http://host.docker.internal:11434` |
+| хост | хост | `host.docker.internal` | `http://host.docker.internal:11434` |
+| удалённый хост | хост | `gateway` | `http://host.docker.internal:11434` |
 | любой | контейнер | без изменений | `http://ollama:11434` |
+
+`pool.address` содержит только хост Gateway; `pool.apiPort`/`pool.tunnelPort` во всех строках остаются портами по умолчанию (18182/18181).
 
 `--add-host=host.docker.internal:host-gateway` обязателен на Linux для каждого `host.docker.internal` из таблицы и безвреден на Docker Desktop.
 

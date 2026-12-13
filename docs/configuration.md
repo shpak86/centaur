@@ -21,8 +21,9 @@ This combined table gives an overview of both binaries; detailed field types and
 | gateway | `pool.address` | Pool TCP server listen address (connectors establish tunnels here) |
 | gateway | `pool.apiAddress` | Pool HTTP API listen address; **no scheme** |
 | gateway | `pool.keys` | Connector API keys allowed to register |
-| connector | `pool.address` | Gateway pool TCP server address |
-| connector | `pool.apiAddress` | Pool HTTP API URL; **includes a scheme** (`http://...`) |
+| connector | `pool.address` | Gateway host (name or IP, no port) |
+| connector | `pool.apiPort` | Gateway pool HTTP API port |
+| connector | `pool.tunnelPort` | Gateway TCP tunnel port |
 | connector | `pool.key` | Connector API key; must be listed in the Gateway's `pool.keys` |
 | connector | `pool.tunnels` | Number of concurrent tunnels to maintain (`> 0`) |
 | connector | `target.address` | Local inference backend URL (Ollama or OpenAI-compatible) |
@@ -60,8 +61,9 @@ This combined table gives an overview of both binaries; detailed field types and
 {
   "logger": { "level": "info" },
   "pool": {
-    "address": "127.0.0.1:18181",
-    "apiAddress": "http://127.0.0.1:18182",
+    "address": "127.0.0.1",
+    "apiPort": 18182,
+    "tunnelPort": 18181,
     "key": "<api-key>",
     "tunnels": 4
   },
@@ -76,8 +78,9 @@ This combined table gives an overview of both binaries; detailed field types and
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `logger.level` | string | Log level: `debug`, `info`, `warn`, or `error` |
-| `pool.address` | `host:port` | Gateway pool TCP server address |
-| `pool.apiAddress` | URL | Pool HTTP API URL; **includes a scheme** (`http://...`) |
+| `pool.address` | string | Gateway host (name or IP, without a port) |
+| `pool.apiPort` | int | Gateway pool HTTP API port — the port of the Gateway's `pool.apiAddress` |
+| `pool.tunnelPort` | int | Gateway TCP tunnel port — the port of the Gateway's `pool.address` |
 | `pool.key` | string | Connector API key; must be listed in the Gateway's `pool.keys` |
 | `pool.tunnels` | int | Number of tunnels to maintain; must be `> 0` |
 | `target.address` | URL | Local inference backend URL: Ollama or an OpenAI-compatible server |
@@ -86,8 +89,8 @@ This combined table gives an overview of both binaries; detailed field types and
 
 ## Notes
 
-- `pool.*` means different things on each side: the Gateway **listens** on `pool.address`/`pool.apiAddress`, while the connector **dials** them.
-- The connector's `pool.apiAddress` requires a URL scheme; the Gateway's is a listen address without a scheme. Both binaries validate this at startup and report an error rather than silently accepting the other side's format.
+- `pool.*` means different things on each side: the Gateway **listens** on `pool.address`/`pool.apiAddress` (both `host:port`), while the connector **dials** the Gateway using `pool.address` (a bare host) together with `pool.tunnelPort` and `pool.apiPort`.
+- The connector builds the tunnel and API addresses itself (`pool.address` plus `pool.tunnelPort`/`pool.apiPort`), so its `pool.address` must be a host without a port. The Gateway's `pool.address`/`pool.apiAddress` are listen addresses (`host:port`, no scheme). Both binaries validate this at startup and report an error rather than silently accepting the other side's format.
 - The connector's `pool.key` must exactly match one of the Gateway's `pool.keys`. Otherwise, registration returns `403 Forbidden` and the connector retries every second (leaving the pool with zero tunnels).
 - `target.models` must match models actually available in the local backend; routing uses the model name in the request body. The Gateway answers the model-list endpoints `GET /api/tags` and `GET /v1/models` from the union of all connectors' `target.models` (see [`api.md`](api.md)).
 - The two timeouts work together. `target.responseHeaderTimeout` (connector) bounds the wait for the backend's first response byte; `proxy.responseIdleTimeout` (gateway) bounds the wait for the connector to produce any byte. With `stream:false` the backend sends nothing until the whole generation is done, so a slow model can make the client receive `502` even though the backend is healthy. Raise both and keep `proxy.responseIdleTimeout` above `target.responseHeaderTimeout` — otherwise the gateway gives up first. The shipped configs use `5m`/`10m` for this reason. Sending requests with `stream:true` is usually the better fix: the backend emits headers immediately and long generations are never cut short.

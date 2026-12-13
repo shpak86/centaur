@@ -34,12 +34,11 @@ type LoggerConfiguration struct {
 
 // PoolConfiguration describes the tunnel pool the connector connects to.
 type PoolConfiguration struct {
-	// ApiAddress is the address of the tunnel pool HTTP API.
-	ApiAddress string `json:"apiAddress"`
-	// Address is the address where the tunnel pool accepts connections.
-	Address string `json:"address"`
-	ApiKey  string `json:"key"`
-	Tunnels int    `json:"tunnels"`
+	Address    string `json:"address"`
+	TunnelPort int    `json:"tunnelPort"`
+	ApiPort    int    `json:"apiPort"`
+	ApiKey     string `json:"key"`
+	Tunnels    int    `json:"tunnels"`
 }
 
 // TargetConfiguration describes the local service requests are proxied to.
@@ -79,13 +78,10 @@ func validateConfig(config ClientConfiguration) error {
 	switch {
 	case config.Pool.Address == "":
 		return fmt.Errorf("pool.address is required")
-	case config.Pool.ApiAddress == "":
-		return fmt.Errorf("pool.apiAddress is required")
-	// The gateway expects a listen address here, while the connector needs a URL
-	// with a scheme: without it url.JoinPath in the client fails and the
-	// connector silently retries.
-	case !isURL(config.Pool.ApiAddress):
-		return fmt.Errorf("pool.apiAddress must be an URL with scheme like http://127.0.0.1:8082, got %q", config.Pool.ApiAddress)
+	case config.Pool.ApiPort < 1 || config.Pool.ApiPort > 65535:
+		return fmt.Errorf("pool.ApiPort must be in range 1...65535")
+	case config.Pool.TunnelPort < 1 || config.Pool.TunnelPort > 65535:
+		return fmt.Errorf("pool.TunnelPort must be in range 1...65535")
 	case config.Target.Address == "":
 		return fmt.Errorf("target.address is required")
 	case !isURL(config.Target.Address):
@@ -158,9 +154,11 @@ func main() {
 		}
 	}
 
+	apiAddress := fmt.Sprintf("http://%s:%d", config.Pool.Address, config.Pool.ApiPort)
+	tunnelAddress := fmt.Sprintf("%s:%d", config.Pool.Address, config.Pool.TunnelPort)
 	client := tunnel.NewClient(
-		config.Pool.ApiAddress,
-		config.Pool.Address,
+		apiAddress,
+		tunnelAddress,
 		config.Target.Address,
 		config.Pool.ApiKey,
 		config.Target.Models,
@@ -168,8 +166,8 @@ func main() {
 		responseHeaderTimeout,
 	)
 	slog.Info("connector started",
-		"poolApiAddress", config.Pool.ApiAddress,
-		"poolAddress", config.Pool.Address,
+		"poolApiAddress", apiAddress,
+		"poolAddress", tunnelAddress,
 		"targetAddress", config.Target.Address,
 	)
 

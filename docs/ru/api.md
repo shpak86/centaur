@@ -140,6 +140,6 @@ data: [DONE]
 Неверный или отсутствующий ключ — `403 Forbidden`. Пустой список моделей или
 битый JSON — `422 Unprocessable Entity`.
 
-После регистрации коннектор подключается к TCP-адресу пула (`pool.address`) и
-пишет туда 16-байтовый `token` — это handshake, по которому gateway привязывает
+После регистрации коннектор подключается к TCP-адресу пула (`pool.address`
+вместе с `pool.tunnelPort`) и пишет туда 16-байтовый `token` — это handshake, по которому gateway привязывает
 соединение к туннелю; подробности — в [`architecture.md`](architecture.md).

@@ -101,8 +101,9 @@ centaur-linux-amd64/
     {
       "logger": { "level": "info" },
       "pool": {
-        "address": "gateway.lan:18181",
-        "apiAddress": "http://gateway.lan:18182",
+        "address": "gateway.lan",
+        "apiPort": 18182,
+        "tunnelPort": 18181,
         "key": "CHANGE_ME",
         "tunnels": 4
       },
@@ -113,7 +114,7 @@ centaur-linux-amd64/
     }
     ```
 
-    Замените `CHANGE_ME` на одно и то же случайное значение в обоих файлах (`openssl rand -hex 16`) и перечислите в `models` только те модели, которые действительно загружены в Ollama. В файлах лежит ключ пула, поэтому права `0640 root:centaur`, а на каталоге — `0750`. Конфиги из архива слушают loopback, поэтому замените `proxy.address`, `pool.address` и `pool.apiAddress` на `0.0.0.0` (как выше) или на LAN-адрес, если клиенты и коннекторы приходят с других хостов.
+    На стороне коннектора `pool.address` — это хост Gateway (имя или IP, без порта); `pool.apiPort` и `pool.tunnelPort` должны совпадать с портами `pool.apiAddress` и `pool.address` gateway. Замените `CHANGE_ME` на одно и то же случайное значение в обоих файлах (`openssl rand -hex 16`) и перечислите в `models` только те модели, которые действительно загружены в Ollama. В файлах лежит ключ пула, поэтому права `0640 root:centaur`, а на каталоге — `0750`. Конфиги из архива слушают loopback, поэтому у gateway замените `proxy.address`, `pool.address` и `pool.apiAddress` на `0.0.0.0` (как выше) или на LAN-адрес, если клиенты и коннекторы приходят с других хостов.
 
 1. Включите и запустите сервисы:
     ```sh
@@ -152,7 +153,7 @@ docker run -d --name centaur-gateway \
 
 # на машине с Ollama
 cp deployment/docker/config/connector.json config/
-# в pool.address/pool.apiAddress — адрес Gateway,
+# в pool.address — хост Gateway (pool.apiPort/pool.tunnelPort — его порты),
 # в target.models — только модели, скачанные в Ollama
 docker build -f deployment/docker/connector.Dockerfile -t centaur-connector:local .
 docker run -d --name centaur-connector \

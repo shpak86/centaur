@@ -118,4 +118,4 @@ Requests are authenticated with the `ApiKey` header.
 
 A missing or invalid key returns `403 Forbidden`. An empty model list or invalid JSON returns `422 Unprocessable Entity`.
 
-After registration, the connector connects to the pool's TCP address (`pool.address`) and writes the 16-byte `token` as a handshake. The Gateway uses it to bind the connection to the tunnel; see [`architecture.md`](architecture.md) for details.
+After registration, the connector connects to the pool's TCP address (`pool.address` with `pool.tunnelPort`) and writes the 16-byte `token` as a handshake. The Gateway uses it to bind the connection to the tunnel; see [`architecture.md`](architecture.md) for details.

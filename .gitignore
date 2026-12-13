@@ -3,3 +3,4 @@
 /config/
 # Delve debug binaries left by IDE debug sessions
 __debug_bin*
+test/

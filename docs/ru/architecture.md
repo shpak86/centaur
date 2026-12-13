@@ -129,6 +129,8 @@ prometheus ──▶ gateway (metrics.address, GET /metrics)
 - WebSocket/Upgrade (`101 Switching Protocols`) туннель не поддерживает: Ollama его
   не использует.
 - `pool.*` на двух сторонах означает разное: gateway **слушает** на
-  `pool.address`/`pool.apiAddress`, коннектор **ходит** по ним. Оба бинарника
-  валидируют формат адресов при старте и падают с внятной ошибкой.
+  `pool.address`/`pool.apiAddress` (оба — `host:port`), коннектор **ходит** к
+  gateway по `pool.address` (только хост) вместе с
+  `pool.tunnelPort`/`pool.apiPort`. Оба бинарника валидируют формат адресов при
+  старте и падают с внятной ошибкой.
 
