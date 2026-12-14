@@ -2,200 +2,104 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
-	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"github.com/shpak86/centaur/internal/tunnel"
+	"github.com/shpak86/centaur/internal/connector"
 )
 
-// shutdownTimeout limits the time given to the client for a graceful shutdown.
-const shutdownTimeout = 10 * time.Second
+// defaultWebAddress is the web console listen address used when neither -web
+// nor web.address in the configuration file is set. It is bound to loopback so
+// the console is not exposed to the network by default.
+const defaultWebAddress = "127.0.0.1:18184"
 
-// ClientConfiguration describes the contents of the configuration file passed
-// to -config (default /etc/centaur/connector.json).
-type ClientConfiguration struct {
-	Logger LoggerConfiguration `json:"logger"`
-	Pool   PoolConfiguration   `json:"pool"`
-	Target TargetConfiguration `json:"target"`
-}
+// consoleShutdownTimeout limits the console's graceful shutdown.
+const consoleShutdownTimeout = 5 * time.Second
 
-// LoggerConfiguration describes the logger settings.
-type LoggerConfiguration struct {
-	// Level is the log level: debug, info, warn or error.
-	Level string `json:"level"`
-}
+func main() {
+	// -config is the path to the connector configuration file.
+	configPath := flag.String("config", "/etc/centaur/connector.json", "Configuration path")
+	// -web overrides web.address from the configuration file; empty means the
+	// flag was not set.
+	webAddress := flag.String("web", "", "Web console listen address (host:port); overrides web.address")
+	flag.Parse()
 
-// PoolConfiguration describes the tunnel pool the connector connects to.
-type PoolConfiguration struct {
-	Address    string `json:"address"`
-	TunnelPort int    `json:"tunnelPort"`
-	ApiPort    int    `json:"apiPort"`
-	ApiKey     string `json:"key"`
-	Tunnels    int    `json:"tunnels"`
-}
+	// A missing or invalid configuration file is not fatal: the console starts
+	// anyway (in console-only mode) and the user fixes the configuration there.
+	config, err := connector.LoadConfig(*configPath)
 
-// TargetConfiguration describes the local service requests are proxied to.
-type TargetConfiguration struct {
-	// Address is the URL of the local service (for example, Ollama) that the
-	// connector proxies tunnel requests to.
-	Address string   `json:"address"`
-	Models  []string `json:"models"`
-	// ResponseHeaderTimeout is how long to wait for the backend's first
-	// response byte, as a Go duration string (for example "5m"). Empty means
-	// the built-in default (30s). Raise it for slow models when the client
-	// sends stream:false: the backend then sends nothing until the whole
-	// generation is done, so the request would otherwise fail with 502.
-	ResponseHeaderTimeout string `json:"responseHeaderTimeout"`
-}
+	// The console listen address: -web wins, then web.address from the file,
+	// then the loopback default.
+	resolvedWeb := *webAddress
+	if resolvedWeb == "" {
+		resolvedWeb = config.Web.Address
+	}
+	if resolvedWeb == "" {
+		resolvedWeb = defaultWebAddress
+	}
 
-func loadConfig(path string) (ClientConfiguration, error) {
-	var config ClientConfiguration
+	manager := connector.NewManager(config, *configPath, resolvedWeb)
 
-	data, err := os.ReadFile(path)
+	// Install the JSON logger before logging anything, so even the warnings
+	// below are JSON lines like the rest of the output — and so they show up
+	// in the console's log panel.
+	if loggerErr := manager.PrepareLogger(); loggerErr != nil {
+		slog.Warn("logger level not applied", "error", loggerErr)
+	}
 	if err != nil {
-		return config, fmt.Errorf("read config %q: %w", path, err)
+		slog.Warn("configuration not loaded, starting the web console only",
+			"path", *configPath, "error", err)
 	}
 
-	if err := json.Unmarshal(data, &config); err != nil {
-		return config, fmt.Errorf("parse config %q: %w", path, err)
+	if err := (connector.WebConfiguration{Address: resolvedWeb}).Validate(); err != nil {
+		slog.Error("Invalid web console address", "address", resolvedWeb, "error", err)
+		os.Exit(1)
 	}
 
-	if err := validateConfig(config); err != nil {
-		return config, fmt.Errorf("validate config %q: %w", path, err)
-	}
-
-	return config, nil
-}
-
-func validateConfig(config ClientConfiguration) error {
-	switch {
-	case config.Pool.Address == "":
-		return fmt.Errorf("pool.address is required")
-	case config.Pool.ApiPort < 1 || config.Pool.ApiPort > 65535:
-		return fmt.Errorf("pool.ApiPort must be in range 1...65535")
-	case config.Pool.TunnelPort < 1 || config.Pool.TunnelPort > 65535:
-		return fmt.Errorf("pool.TunnelPort must be in range 1...65535")
-	case config.Target.Address == "":
-		return fmt.Errorf("target.address is required")
-	case !isURL(config.Target.Address):
-		return fmt.Errorf("target.address must be an URL with scheme like http://127.0.0.1:11434, got %q", config.Target.Address)
-	case config.Target.ResponseHeaderTimeout != "" && !isDuration(config.Target.ResponseHeaderTimeout):
-		return fmt.Errorf("target.responseHeaderTimeout must be a duration like 5m or 300s, got %q", config.Target.ResponseHeaderTimeout)
-	case config.Pool.Tunnels <= 0:
-		return fmt.Errorf("pool.tunnels must be positive, got %d", config.Pool.Tunnels)
-	}
-	return nil
-}
-
-// isURL reports whether address is an absolute URL with a scheme and host.
-func isURL(address string) bool {
-	u, err := url.Parse(address)
-	return err == nil && u.Scheme != "" && u.Host != ""
-}
-
-// isDuration reports whether s parses as a Go duration (for example "5m").
-func isDuration(s string) bool {
-	_, err := time.ParseDuration(s)
-	return err == nil
-}
-
-func prepareLogger(config LoggerConfiguration) error {
-	level := slog.LevelInfo
-	if config.Level != "" {
-		if err := level.UnmarshalText([]byte(config.Level)); err != nil {
-			return fmt.Errorf("parse logger level %q: %w", config.Level, err)
+	// Start the tunnel client automatically only when the configuration was
+	// loaded and is complete; otherwise the connector comes up with the console
+	// only and the user starts it from there.
+	if err == nil {
+		if startErr := manager.Start(); startErr != nil {
+			slog.Warn("connector not started automatically", "error", startErr)
 		}
 	}
 
-	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
-	slog.SetDefault(slog.New(handler))
+	console := connector.NewServer(resolvedWeb, manager)
+	consoleErr := make(chan error, 1)
+	go func() {
+		consoleErr <- console.ListenAndServe()
+	}()
 
-	return nil
-}
-
-func main() {
-
-	// -config is the path to the connector configuration file.
-	configPath := flag.String("config", "/etc/centaur/connector.json", "Configuration path")
-	flag.Parse()
-
-	config, err := loadConfig(*configPath)
-	if err != nil {
-		slog.Error("Load configuration", "error", err)
-		os.Exit(1)
-	}
-
-	if err := prepareLogger(config.Logger); err != nil {
-		slog.Error("Prepare logger", "error", err)
-		os.Exit(1)
-	}
-
-	slog.Info("configuration loaded", "path", *configPath)
-
-	// shutdownCtx is cancelled by SIGINT/SIGTERM (or when the client finishes on its own).
+	// shutdownCtx is cancelled on SIGINT/SIGTERM, or when the console stops.
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// target.responseHeaderTimeout is pre-validated by validateConfig, so a
-	// parse error here is impossible in practice.
-	var responseHeaderTimeout time.Duration
-	if config.Target.ResponseHeaderTimeout != "" {
-		responseHeaderTimeout, err = time.ParseDuration(config.Target.ResponseHeaderTimeout)
-		if err != nil {
-			slog.Error("Parse target.responseHeaderTimeout", "error", err)
-			os.Exit(1)
+	select {
+	case <-shutdownCtx.Done():
+		// Restore the default signal handling: a second SIGINT/SIGTERM will
+		// terminate the process immediately.
+		stop()
+		slog.Info("shutting down")
+	case serveErr := <-consoleErr:
+		if serveErr != nil {
+			slog.Error("web console", "error", serveErr)
 		}
 	}
 
-	apiAddress := fmt.Sprintf("http://%s:%d", config.Pool.Address, config.Pool.ApiPort)
-	tunnelAddress := fmt.Sprintf("%s:%d", config.Pool.Address, config.Pool.TunnelPort)
-	client := tunnel.NewClient(
-		apiAddress,
-		tunnelAddress,
-		config.Target.Address,
-		config.Pool.ApiKey,
-		config.Target.Models,
-		config.Pool.Tunnels,
-		responseHeaderTimeout,
-	)
-	slog.Info("connector started",
-		"poolApiAddress", apiAddress,
-		"poolAddress", tunnelAddress,
-		"targetAddress", config.Target.Address,
-	)
-
-	// Serve blocks while the current tunnel is running, so it runs in a separate
-	// goroutine while main waits for a signal.
-	served := make(chan struct{})
-	go func() {
-		defer close(served)
-		client.Serve()
-		// the client is no longer running — wake main if it is waiting for a signal
-		stop()
-	}()
-
-	<-shutdownCtx.Done()
-	// restore the default signal handling:
-	// a second SIGINT/SIGTERM will terminate the process immediately
-	stop()
-	slog.Info("shutting down")
-
-	// Close cancels the client's context: new tunnels are no longer brought up,
-	// and the current one is given shutdownTimeout to finish (in-flight requests).
-	client.Close()
-
-	select {
-	case <-served:
-		slog.Info("stopped")
-	case <-time.After(shutdownTimeout):
-		slog.Warn("connector did not stop in time", "timeout", shutdownTimeout)
+	if stopErr := manager.Stop(); stopErr != nil {
+		slog.Warn("Stop connector", "error", stopErr)
 	}
 
+	stopCtx, cancel := context.WithTimeout(context.Background(), consoleShutdownTimeout)
+	defer cancel()
+	if stopErr := console.Stop(stopCtx); stopErr != nil {
+		slog.Warn("Stop web console", "error", stopErr)
+	}
+
+	slog.Info("stopped")
 }

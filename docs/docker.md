@@ -88,10 +88,11 @@ The pool key must match on both sides: every value of the Gateway's `pool.keys` 
 ```json
 {
   "logger": { "level": "info" },
+  "web":    { "address": "0.0.0.0:18184" },
   "pool": {
     "address": "gateway.example.com",
-    "apiPort": 18182,
     "tunnelPort": 18181,
+    "apiPort": 18182,
     "key": "<pool-key>",
     "tunnels": 4
   },
@@ -106,7 +107,7 @@ The template ships `gateway.example.com` as a placeholder: `pool.address` is the
 
 `target.models` must list only the models actually pulled in Ollama: the Gateway routes by the model name in the request body and answers `503` when no tunnel advertises it.
 
-The config is read once at startup, so mount it read-only and restart the container after editing. The directory `config/` is git-ignored — it holds the pool key.
+The config is read once at startup, so mount it read-only and restart the container after editing. The connector also runs a web control console (see below) that applies changes in memory without a restart. The directory `config/` is git-ignored — it holds the pool key.
 
 To keep the config anywhere else, mount it at a custom path and pass `-config`:
 
@@ -143,7 +144,7 @@ The Gateway keeps no state: restarting or recreating the container loses nothing
 
 ## Run the connector
 
-The connector opens outbound connections only — to the Gateway pool and to `target.address` — so it publishes no ports and needs no inbound access. What you need depends on where Ollama and the Gateway are.
+The connector opens outbound connections only — to the Gateway pool and to `target.address` — so it needs no inbound access for traffic. Its only listening port is the web control console (`web.address`, `18184`); publish it on loopback if you want to use the UI: `-p 127.0.0.1:18184:18184`. What you need depends on where Ollama and the Gateway are.
 
 ### Ollama and the Gateway on the same host (Linux)
 
@@ -161,6 +162,7 @@ With `--network=host` the container shares the host network namespace, so the or
 ```sh
 docker run -d --name centaur-connector \
   --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:18184:18184 \
   -v "$PWD/config:/etc/centaur:ro" \
   centaur-connector:local
 ```
@@ -168,7 +170,7 @@ docker run -d --name centaur-connector \
 - macOS and Windows: `host.docker.internal` already resolves to the host and reaches services bound to the host's loopback, so `target.address: "http://host.docker.internal:11434"` works as is.
 - Linux: `host.docker.internal` resolves to the `docker0` address, so Ollama must listen on all interfaces — run it with `OLLAMA_HOST=0.0.0.0:11434` (or `OLLAMA_HOST=0.0.0.0` in the launchd/systemd unit). If it stays on `127.0.0.1:11434`, the connector logs `Ollama proxy error ... connection refused` and clients receive `502`, so use `--network=host` instead.
 
-The connector dials the Gateway the same way: `pool.address: "host.docker.internal"` (with `pool.apiPort: 18182` and `pool.tunnelPort: 18181`) when the Gateway runs on the host itself.
+The connector dials the Gateway the same way: `pool.address: "host.docker.internal"` (with `pool.tunnelPort: 18181` and `pool.apiPort: 18182`) when the Gateway runs on the host itself.
 
 ### Remote Gateway
 
@@ -177,8 +179,8 @@ Nothing special: put the reachable address into the config, no flags or extra ho
 ```json
 "pool": {
   "address": "gateway.example.com",
-  "apiPort": 18182,
-  "tunnelPort": 18181
+  "tunnelPort": 18181,
+  "apiPort": 18182
 }
 ```
 
@@ -195,6 +197,10 @@ The connector can also reach Ollama over a user-defined network instead of the h
 `pool.address` holds only the Gateway host; `pool.apiPort`/`pool.tunnelPort` keep their default ports (18182/18181) in every row.
 
 `--add-host=host.docker.internal:host-gateway` is required on Linux for every `host.docker.internal` entry in the table and is harmless on Docker Desktop.
+
+### Web control console
+
+The connector serves a small web UI (and JSON API) on `web.address` for editing the configuration live, starting and stopping the tunnel client, and reading status. The Docker config binds it to `0.0.0.0:18184` so a published port reaches it; open `http://127.0.0.1:18184/` after `-p 127.0.0.1:18184:18184`. Because the config is mounted read-only, **Start** applies the form values but cannot write them back to the file: the connector keeps running with them and the console warns that the configuration was not saved, so edit `config/connector.json` on the host and restart the container for anything you want to keep. Its **Log** panel shows the last 300 lines the connector logged (the same output as `docker logs`), Start/Stop are enabled according to the connector state, an icon in the header switches between the light and dark themes, and the Gateway **Address** field takes a host only — a pasted scheme or port is trimmed, because the ports have their own fields. The pool **Key** is shown as plain text, so publishing the console port publishes the key with it: keep the `-p` binding on `127.0.0.1` as above. (For the same console without a container, started straight from a binary, see [`quickstart.md`](quickstart.md).)
 
 ## Both roles on one host
 
@@ -219,6 +225,7 @@ docker run -d --name centaur-gateway \
 docker run -d --name centaur-connector \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:18184:18184 \
   -v "$PWD/config:/etc/centaur:ro" centaur-connector:local
 
 docker logs -f centaur-connector
@@ -245,6 +252,9 @@ curl -s -X POST http://127.0.0.1:18180/api/generate \
 
 # Prometheus metrics
 curl -s http://127.0.0.1:18183/metrics | grep '^centaur_gateway'
+
+# connector web console (health, then the UI)
+curl -s http://127.0.0.1:18184/healthz
 
 # logs are JSON lines on stdout
 docker logs centaur-gateway

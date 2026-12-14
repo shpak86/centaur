@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Centaur Connector</title>
+<style>
+  /* Light is the default palette; :root[data-theme="dark"] below switches to
+     the dark one. color-scheme keeps the browser's own widgets (scrollbars,
+     form controls, autofill) in the matching mode. */
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --border: #d8dce3;
+    --text: #1c1f24;
+    --muted: #5f6875;
+    --accent: #2563eb;
+    --ok: #1a7f37;
+    --warn: #9a6700;
+    --err: #cf222e;
+    --ok-tint: rgba(26,127,55,.12);
+    --err-tint: rgba(207,34,46,.12);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --panel: #1a1d24;
+    --border: #2b303b;
+    --text: #e6e8eb;
+    --muted: #98a0ad;
+    --accent: #4c8df6;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --err: #f85149;
+    --ok-tint: rgba(63,185,80,.15);
+    --err-tint: rgba(248,81,73,.15);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  main {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(320px, 2fr);
+    gap: 20px;
+    padding: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+  section h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 14px; }
+  .badge {
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--border);
+    color: var(--muted);
+  }
+  .badge.running { background: var(--ok-tint); color: var(--ok); }
+  .badge.stopped { background: var(--err-tint); color: var(--err); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0 0 16px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; word-break: break-word; }
+  form { display: grid; gap: 14px; }
+  fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 0; }
+  legend { color: var(--muted); font-size: 13px; padding: 0 6px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select, textarea {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    width: 100%;
+  }
+  textarea { resize: vertical; min-height: 68px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  button {
+    font: inherit;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--border);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 14px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--err); }
+  /* Icon-only theme switch: the icon inherits the button colour, so it stays
+     readable in both palettes. */
+  #btn-theme {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+    line-height: 0;
+    color: var(--muted);
+  }
+  #btn-theme:hover { color: var(--text); }
+  #btn-theme svg { width: 18px; height: 18px; }
+  #message { min-height: 20px; margin-top: 12px; font-size: 13px; }
+  #message.ok { color: var(--ok); }
+  #message.err { color: var(--err); }
+  #message.warn { color: var(--warn); }
+  section.wide { grid-column: 1 / -1; }
+  section h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; opacity: .7; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+  .panel-head h2 { margin: 0; }
+  .log {
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    height: 280px;
+    overflow-y: auto;
+  }
+  .log:empty::before { content: "No output yet."; color: var(--muted); }
+  .log-line { white-space: pre-wrap; word-break: break-word; }
+  .log-debug { color: var(--muted); }
+  .log-info { color: var(--text); }
+  .log-warn { color: var(--warn); }
+  .log-error { color: var(--err); }
+</style>
+<script>
+// Apply the stored theme before the first paint, so the page never flashes the
+// other palette. Light is the default: only an explicit "dark" choice switches.
+// localStorage can throw (storage disabled, private mode), hence the try.
+try {
+  if (localStorage.getItem("centaur-theme") === "dark") {
+    document.documentElement.dataset.theme = "dark";
+  }
+} catch (e) { /* keep the default theme */ }
+</script>
+</head>
+<body>
+<header>
+  <h1>Centaur Connector</h1>
+  <!-- Icon-only switch to the dark palette. renderThemeButton() redraws it from
+       the theme in use; the sun is what the default (light) theme looks like. -->
+  <button id="btn-theme" type="button" aria-pressed="false" aria-label="Dark theme" title="Switch to the dark theme"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+</header>
+<main>
+  <section>
+    <!-- The running/stopped badge belongs to the Status panel: it reports the
+         same snapshot as the rows below it. -->
+    <div class="panel-head">
+      <h2>Status</h2>
+      <span id="state" class="badge">loading…</span>
+    </div>
+    <dl>
+      <dt>Tunnels</dt><dd id="st-tunnels">–</dd>
+      <dt>Uptime</dt><dd id="st-uptime">–</dd>
+      <dt>Pool</dt><dd id="st-pool">–</dd>
+      <dt>Target</dt><dd id="st-target">–</dd>
+      <dt>Models</dt><dd id="st-models">–</dd>
+      <dt>Config file</dt><dd id="st-path">–</dd>
+      <dt>Console</dt><dd id="st-web">–</dd>
+      <dt>Unsaved</dt><dd id="st-dirty">–</dd>
+      <dt>Last error</dt><dd id="st-error">–</dd>
+    </dl>
+    <div class="actions">
+      <!-- renderStatus() disables the action the current state already matches:
+           Start is greyed out while running, Stop while stopped. Start is also
+           the only action that reads the form: it stores it, starts the tunnel
+           client and writes it to the config file. -->
+      <button id="btn-start" class="primary">Start</button>
+      <button id="btn-stop" class="danger">Stop</button>
+    </div>
+  </section>
+  <section>
+    <h2>Configuration</h2>
+    <form id="config-form">
+      <fieldset>
+        <legend>Gateway</legend>
+        <div class="row">
+          <label>Address<input id="pool-address" placeholder="gateway.example.com" title="Gateway host (name or IP). The ports are set below: a scheme or port pasted here is removed."></label>
+          <label>Tunnels<input id="pool-tunnels" type="number" min="1"></label>
+        </div>
+        <div class="row">
+          <label>Tunnel port<input id="pool-tunnel-port" type="number" min="1" max="65535" placeholder="18181"></label>
+          <label>API port<input id="pool-api-port" type="number" min="1" max="65535" placeholder="18182"></label>
+        </div>
+        <!-- The key is shown as plain text: a mistyped or truncated pool key only
+             fails later as a 403 from the Gateway, so keeping it readable beats
+             masking it. -->
+        <label>Key<input id="pool-key" type="text" autocomplete="off" spellcheck="false"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Target</legend>
+        <label>Address<input id="target-address" placeholder="http://127.0.0.1:11434"></label>
+        <label>Models (one per line)<textarea id="target-models" placeholder="llama3.1:8b&#10;qwen2.5:7b"></textarea></label>
+        <div class="row">
+          <label>Response header timeout<input id="target-header-timeout" placeholder="5m"></label>
+          <label>Log level
+            <select id="logger-level">
+              <option value="debug">debug</option>
+              <option value="info">info</option>
+              <option value="warn">warn</option>
+              <option value="error">error</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Console</legend>
+        <label>Listen address (applies after connector restart)<input id="web-address" placeholder="127.0.0.1:18184"></label>
+      </fieldset>
+    </form>
+    <p id="message"></p>
+  </section>
+  <section class="wide">
+    <h2>Log <span class="hint">last 300 lines, refreshed every 2s</span></h2>
+    <div id="logs" class="log"></div>
+  </section>
+</main>
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+// THEME_KEY is where the chosen palette is stored; the page is light unless the
+// bootstrap script in <head> finds "dark" there.
+const THEME_KEY = "centaur-theme";
+
+// currentTheme reports the palette in use, read back from the <html> element
+// that the bootstrap script and applyTheme both write.
+function currentTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+// The theme switch is icon-only: a sun for the light palette and a moon for the
+// dark one, stroked with the button's own colour so both palettes keep contrast.
+// The markup ships the sun, so the button is never blank before this runs.
+const ICON_SUN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const ICON_MOON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+// renderThemeButton mirrors the palette in the toggle. The button is a
+// pressed-state switch for the dark theme: the icon and aria-pressed follow the
+// current theme, the accessible name stays "Dark theme", and the title says what
+// a click will do.
+function renderThemeButton(theme) {
+  const dark = theme === "dark";
+  const button = $("btn-theme");
+  button.innerHTML = dark ? ICON_MOON : ICON_SUN;
+  button.title = dark ? "Switch to the light theme" : "Switch to the dark theme";
+  button.setAttribute("aria-label", "Dark theme");
+  button.setAttribute("aria-pressed", dark ? "true" : "false");
+}
+
+// applyTheme switches the palette and remembers the choice for the next visit.
+function applyTheme(theme) {
+  const dark = theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  renderThemeButton(theme);
+  try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (e) { /* storage disabled */ }
+}
+
+async function api(path, method = "GET", body) {
+  const options = { method, headers: {} };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  let data = null;
+  try { data = await response.json(); } catch (e) { /* empty or non-JSON body */ }
+  if (!response.ok) {
+    const detail = data && data.error ? data.error : `${response.status} ${response.statusText}`;
+    throw new Error(detail);
+  }
+  return data;
+}
+
+function message(text, kind) {
+  const el = $("message");
+  el.textContent = text || "";
+  el.className = kind || "";
+}
+
+function setValue(id, value) {
+  $(id).value = value === undefined || value === null ? "" : String(value);
+}
+
+function parseModels(text) {
+  return text.split(/[\n,]+/).map((m) => m.trim()).filter((m) => m !== "");
+}
+
+// sanitizeHost reduces an address to a bare host. The Gateway Address field
+// takes no scheme and no port — those have their own fields below — so a
+// pasted "http://gateway:18181" becomes "gateway" instead of being sent on:
+// the connector appends the tunnel and API ports itself.
+function sanitizeHost(value) {
+  let host = String(value === undefined || value === null ? "" : value).trim();
+  const scheme = host.indexOf("://");
+  if (scheme >= 0) host = host.slice(scheme + 3);
+  const path = host.search(/[/?#]/);
+  if (path >= 0) host = host.slice(0, path);
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    return end > 0 ? host.slice(1, end) : host; // [::1]:18181 → ::1
+  }
+  // An IPv6 literal keeps its colons (two or more of them); a single colon
+  // separates a port.
+  if ((host.match(/:/g) || []).length >= 2) return host;
+  const port = host.indexOf(":");
+  return port >= 0 ? host.slice(0, port) : host;
+}
+
+// gatherConfig reads the form into the configuration shape the API expects.
+function gatherConfig() {
+  return {
+    logger: { level: $("logger-level").value },
+    web: { address: $("web-address").value.trim() },
+    pool: {
+      address: sanitizeHost($("pool-address").value),
+      tunnelPort: Number($("pool-tunnel-port").value) || 0,
+      apiPort: Number($("pool-api-port").value) || 0,
+      key: $("pool-key").value,
+      tunnels: Number($("pool-tunnels").value) || 0,
+    },
+    target: {
+      address: $("target-address").value.trim(),
+      models: parseModels($("target-models").value),
+      responseHeaderTimeout: $("target-header-timeout").value.trim(),
+    },
+  };
+}
+
+// fillConfig populates the form from a configuration object.
+function fillConfig(config) {
+  config = config || {};
+  const logger = config.logger || {};
+  const web = config.web || {};
+  const pool = config.pool || {};
+  const target = config.target || {};
+  setValue("logger-level", logger.level || "info");
+  setValue("web-address", web.address);
+  setValue("pool-address", sanitizeHost(pool.address));
+  setValue("pool-tunnel-port", pool.tunnelPort || "");
+  setValue("pool-api-port", pool.apiPort || "");
+  setValue("pool-key", pool.key);
+  setValue("pool-tunnels", pool.tunnels || "");
+  setValue("target-address", target.address);
+  setValue("target-header-timeout", target.responseHeaderTimeout);
+  setValue("target-models", (target.models || []).join("\n"));
+}
+
+function formatUptime(seconds) {
+  if (!seconds) return "–";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+// actionPending blocks both actions while a request is in flight, so a double
+// click cannot send Start twice.
+let actionPending = false;
+
+function renderStatus(status) {
+  // The badge is the heading of the Status panel (#state), so it is updated with
+  // the rows below it.
+  const state = $("state");
+  state.textContent = status.running ? "running" : "stopped";
+  state.className = "badge " + (status.running ? "running" : "stopped");
+
+  $("st-tunnels").textContent = status.tunnels || "–";
+  $("st-uptime").textContent = status.running ? formatUptime(status.uptimeSeconds) : "–";
+  // The pool address comes straight from the config file, which may still carry
+  // a port (the Gateway's own format): show the bare host next to the ports the
+  // connector dials.
+  const poolHost = sanitizeHost(status.poolAddress);
+  $("st-pool").textContent = poolHost
+    ? `${poolHost}:${status.tunnelPort} (tunnel), :${status.apiPort} (api)`
+    : "–";
+  $("st-target").textContent = status.targetAddress || "–";
+  $("st-models").textContent = (status.models && status.models.length) ? status.models.join(", ") : "–";
+  $("st-path").textContent = status.configPath || "–";
+  $("st-web").textContent = status.webAddress || "–";
+  $("st-dirty").textContent = status.configDirty ? "yes" : "no";
+  $("st-error").textContent = status.lastError || "–";
+
+  // The actions follow the snapshot: Start is only clickable while stopped and
+  // Stop only while running, so the buttons never offer a no-op.
+  $("btn-start").disabled = actionPending || Boolean(status.running);
+  $("btn-stop").disabled = actionPending || !status.running;
+}
+
+async function refreshStatus() {
+  try {
+    renderStatus(await api("/api/status"));
+  } catch (e) {
+    message("Cannot reach the connector: " + e.message, "err");
+  }
+}
+
+// LOG_LIMIT is how many lines the panel keeps; the server keeps the same
+// number, so the panel mirrors the buffer it polls.
+const LOG_LIMIT = 300;
+let lastLogSeq = 0;
+
+// formatLogValue renders one attribute of a log record.
+function formatLogValue(value) {
+  if (value === null) return "null";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+// formatLogLine renders one line of the connector's JSON log output as
+// "time LEVEL message key=value …". Anything that is not a JSON record (a panic
+// message, output from another writer) is shown as is.
+function formatLogLine(text) {
+  let record = null;
+  try { record = JSON.parse(text); } catch (e) { /* not a JSON record */ }
+  if (record === null || typeof record !== "object") return { level: "", text: text };
+
+  const level = String(record.level || "").toLowerCase();
+  const time = typeof record.time === "string" ? record.time.replace("T", " ").replace(/\.\d+Z?$/, "") : "";
+  const message = record.msg === undefined ? "" : String(record.msg);
+  const attributes = Object.keys(record)
+    .filter((key) => !["time", "level", "msg", "source"].includes(key))
+    .map((key) => `${key}=${formatLogValue(record[key])}`);
+  const parts = [time, level.toUpperCase(), message, ...attributes].filter((part) => part !== "");
+  return { level, text: parts.join(" ") };
+}
+
+// refreshLogs appends the lines written since the last poll and drops the oldest
+// ones, so the panel shows the same window as the server's buffer.
+async function refreshLogs() {
+  let data = null;
+  try {
+    data = await api(`/api/logs?since=${lastLogSeq}`);
+  } catch (e) {
+    return; // refreshStatus reports connectivity problems
+  }
+  if (!data) return;
+  // The connector restarted and its sequence numbers start over: fetch
+  // everything again on the next poll.
+  if (typeof data.seq === "number" && data.seq < lastLogSeq) lastLogSeq = 0;
+
+  const lines = data.lines || [];
+  if (lines.length === 0) return;
+
+  const box = $("logs");
+  const limit = data.capacity || LOG_LIMIT;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  for (const entry of lines) {
+    const { level, text } = formatLogLine(entry.line);
+    const line = document.createElement("div");
+    line.className = level ? `log-line log-${level}` : "log-line";
+    line.textContent = text;
+    box.appendChild(line);
+  }
+  while (box.childElementCount > limit) box.removeChild(box.firstChild);
+  lastLogSeq = lines[lines.length - 1].seq;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// refresh polls the runtime snapshot and the log output together.
+async function refresh() {
+  await Promise.all([refreshStatus(), refreshLogs()]);
+}
+
+// storeConfig pushes the form values to the server. Its error field reports
+// whether they can be started at all, so it is raised here instead of shown:
+// Start must not run a connector whose settings fail validation anyway.
+async function storeConfig() {
+  const result = await api("/api/config", "POST", gatherConfig());
+  if (result && result.error) {
+    throw new Error(result.error);
+  }
+}
+
+// startConnector is the only action that reads the form — there is no separate
+// Apply — so what the tunnel runs with is exactly what was typed, and the same
+// values are written to the config file. Saving is best-effort: a path that
+// cannot be written (a read-only mount, a restricted /etc/centaur) still lets
+// the connector run, with a warning here and "Unsaved: yes" in the Status
+// panel. A start that fails leaves the file as it was.
+async function startConnector() {
+  actionPending = true;
+  $("btn-start").disabled = true;
+  $("btn-stop").disabled = true;
+  try {
+    await storeConfig();
+    await api("/api/start", "POST");
+    try {
+      await api("/api/save", "POST");
+      message("Start ok, configuration saved to the file.", "ok");
+    } catch (saveErr) {
+      message(
+        "Start ok, but the configuration was not saved: " + saveErr.message,
+        "warn"
+      );
+    }
+  } catch (e) {
+    message("Start failed: " + e.message, "err");
+  } finally {
+    actionPending = false;
+  }
+  await refreshStatus();
+}
+
+// runAction handles the actions that do not read the form: Stop leaves both the
+// running configuration and the file alone.
+async function runAction(path, label) {
+  actionPending = true;
+  $("btn-start").disabled = true;
+  $("btn-stop").disabled = true;
+  try {
+    await api(path, "POST");
+    message(`${label} ok.`, "ok");
+  } catch (e) {
+    message(`${label} failed: ${e.message}`, "err");
+  } finally {
+    actionPending = false;
+  }
+  await refreshStatus();
+}
+
+$("btn-start").addEventListener("click", () => startConnector());
+$("btn-stop").addEventListener("click", () => runAction("/api/stop", "Stop"));
+
+// The Address field shows what will be stored: a pasted scheme or port is
+// trimmed away as soon as the field loses focus.
+$("pool-address").addEventListener("blur", (e) => {
+  e.target.value = sanitizeHost(e.target.value);
+});
+
+// The theme toggle switches between the light and the dark palette and stores
+// the choice; the script in <head> applies it before the first paint on the
+// next visit.
+$("btn-theme").addEventListener("click", () => {
+  applyTheme(currentTheme() === "dark" ? "light" : "dark");
+});
+
+async function init() {
+  renderThemeButton(currentTheme());
+  try {
+    fillConfig(await api("/api/config"));
+  } catch (e) {
+    message("Cannot load the configuration: " + e.message, "err");
+  }
+  await refresh();
+  setInterval(refresh, 2000);
+}
+
+init();
+</script>
+</body>
+</html>

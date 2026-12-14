@@ -3,8 +3,9 @@
 [English](systemd.md) | [Русский](ru/systemd.md)
 
 The Linux archives ship both services as systemd system units. Each service runs
-as the unprivileged system user `centaur`, logs to the journal, and needs no
-writable paths on disk.
+as the unprivileged system user `centaur` and logs to the journal. Neither needs a
+writable path on disk by default; the connector's web control console can
+*optionally* persist its configuration to `/etc/centaur` (see [Web control console](#web-control-console)).
 
 ## Installation
 
@@ -87,7 +88,11 @@ archives.
 - only opens outbound connections: TCP tunnels to the Gateway (`pool.address`
   with `pool.tunnelPort`) and HTTP requests to the Gateway pool API
   (`pool.address` with `pool.apiPort`) and `target.address`. No inbound ports are
-  needed.
+  needed;
+- also listens on `web.address` (loopback `127.0.0.1:18184` by default) for the
+  web control console. Reach it over an SSH port-forward (`ssh -L
+  18184:127.0.0.1:18184 host`) or bind `web.address` to a LAN address when the
+  host is trusted.
 
 Both units are hardened for a process that only speaks the network and writes
 to the journal:
@@ -96,6 +101,7 @@ to the journal:
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
+ReadWritePaths=/etc/centaur      # connector only; see Web control console
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -124,6 +130,73 @@ visible inside the unit. That is why the steps above use `/usr/local/bin`. If th
 binaries live elsewhere, point `ExecStart` at that path and check that the
 directory is visible to the service.
 
+## Web control console
+
+The connector serves a small web UI (and a JSON API) on `web.address` for editing
+the configuration live, starting and stopping the tunnel client, and
+reading status and recent log output:
+
+```
+GET  /                 the console page
+GET  /api/status       runtime snapshot (running, uptime, last error)
+GET  /api/logs         recent output, the last 300 lines (?since=<seq>)
+GET  /api/config       current configuration
+POST /api/config       replace the configuration
+POST /api/start        start the tunnel client
+POST /api/stop         stop the tunnel client
+POST /api/restart      restart it, applying the current configuration (no button
+                       in the UI: use it from a script)
+POST /api/save         persist the configuration to the file (the console does
+                       this when it starts the connector)
+GET  /healthz          liveness probe
+```
+
+The console comes up even when the config file is missing or invalid: the
+connector then serves *only* the console, and you start the tunnel client from
+there once the settings are filled in. `-web host:port` overrides `web.address`.
+That mode is the config-less quick start in [`quickstart.md`](quickstart.md),
+which runs this console straight from a release binary — no unit, no `sudo`.
+
+The **Log** panel at the bottom of the page shows the last 300 lines the
+connector wrote — the same JSON lines that go to stdout and journald — refreshed
+every two seconds; it is the quickest way to see why a start failed.
+`GET /api/logs?since=<seq>` returns the lines written after that sequence
+number. The **Status** panel carries the running/stopped badge next to its
+heading, together with the uptime, the effective pool ports and the last start
+error. **Start** and **Stop** follow that snapshot: Start is greyed out while the
+client runs and Stop while it is stopped, so only the action that can change
+something is clickable. **Start** is also the only control that reads the form —
+there is no separate Apply — so the values in it are stored, started and written
+back to `-config` in one step. The icon in the page header switches between the
+light
+(the default) and the dark palette; the choice is kept in the browser's
+`localStorage` (`centaur-theme`), so it is applied before the first paint on the
+next visit.
+The Gateway **Address** field takes a host only: the ports have their own
+fields, so a scheme or a port pasted into it (the Gateway's own `pool.address`,
+for example) is trimmed before the value reaches the connector. The pool **Key**
+is shown as plain text rather than masked — a truncated paste only fails later
+as a `403` from the Gateway — so treat the console as secret-bearing and keep
+`web.address` on loopback (its default) or behind your own protection.
+
+`POST /api/save` writes back to `-config`, and the console does that on **Start**.
+A write that fails never blocks the start: the connector keeps running with the
+form values, the console warns that the configuration was not saved, and the
+Status panel shows `Unsaved: yes` until the file is written. Under
+`ProtectSystem=strict` the unit already sets `ReadWritePaths=/etc/centaur`, but
+`/etc/centaur` is `0750 root:centaur` by default, so the `centaur` user cannot
+create files there. To enable saving:
+
+```sh
+sudo chmod g+w /etc/centaur      # 0770 root:centaur
+```
+
+The saved file is written atomically and ends up owned by `centaur` (mode
+`0600`), which still keeps the pool key readable only by the service and root.
+Skip this step if you prefer to edit `connector.json` with `sudoedit`: the
+console then still starts with your values, it just cannot keep them across a
+restart.
+
 ## Configuration
 
 The Gateway needs at least `pool.keys`; the connector has to use one of those
@@ -133,8 +206,8 @@ keys and know where the Gateway and Ollama live:
 {
   "pool": {
     "address": "gateway.lan",
-    "apiPort": 18182,
     "tunnelPort": 18181,
+    "apiPort": 18182,
     "key": "connector-key",
     "tunnels": 2
   },
@@ -203,6 +276,7 @@ sudo userdel centaur && sudo groupdel centaur
 | `status=226/NAMESPACE` | the binary lives in `/home` or `/root`, which `ProtectHome=yes` hides |
 | `status=1` right after start | configuration is missing or invalid, check `journalctl -u <unit>` |
 | connector logs `403` | `pool.key` is not listed in the Gateway `pool.keys` |
+| console "save to file" fails | `/etc/centaur` is not writable by `centaur` (`chmod g+w /etc/centaur`) |
 | requests answer `503` | no tunnel in the pool: connector is down or `pool.tunnels` is too small |
 | requests answer `502` | the tunnel died mid-request (network failure without FIN/RST) |
 
