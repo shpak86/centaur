@@ -43,8 +43,10 @@ LABEL org.opencontainers.image.title="centaur-connector" \
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/centaur-connector /usr/local/bin/centaur-connector
 
-# No ports: the connector only dials out (the Gateway pool and target.address),
-# so it publishes nothing and needs no inbound access.
+# The connector exposes only its local web control console (web.address). It
+# still dials out for the Gateway pool and target.address, so the console is the
+# only port worth publishing; the Docker config binds it to 0.0.0.0:18184.
+EXPOSE 18184
 
 # The default config path is already /etc/centaur/connector.json: mount the file
 # there, or pass -config /path/inside/container.json.

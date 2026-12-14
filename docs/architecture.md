@@ -64,7 +64,10 @@ Metrics are served at `metrics.address` (`GET /metrics`), not at `proxy.address`
 | Path | Purpose |
 | --- | --- |
 | `cmd/gateway` | Gateway binary: configuration and server lifecycle |
-| `cmd/connector` | Connector binary: configuration and client lifecycle |
+| `cmd/connector` | Connector binary: flags, configuration loading, and the web console lifecycle |
+| `internal/connector/config.go` | Connector configuration: load, validate, atomic save, and web listen-address validation |
+| `internal/connector/manager.go` | `Manager`, which owns the tunnel client and exposes start/stop/restart, live config, and status |
+| `internal/connector/server.go` | `Server`, the web control console (UI + JSON API) served from `web/index.html` |
 | `internal/api/proxy_server.go` | `ProxyServer`, the client-facing HTTP server |
 | `internal/api/metrics_server.go` | `MetricsServer`, the metrics HTTP server |
 | `internal/tunnel/service.go` | Gateway side: reverse proxy, model parsing, routing, and the model-list endpoints |

@@ -101,7 +101,10 @@ prometheus ──▶ gateway (metrics.address, GET /metrics)
 | Путь | Назначение |
 | --- | --- |
 | `cmd/gateway` | бинарь gateway: конфиг, запуск/остановка серверов |
-| `cmd/connector` | бинарь коннектора: конфиг, запуск/остановка клиента |
+| `cmd/connector` | бинарь коннектора: флаги, загрузка конфига, жизненный цикл веб-консоли |
+| `internal/connector/config.go` | конфиг коннектора: загрузка, валидация, атомарное сохранение, проверка listen-адреса консоли |
+| `internal/connector/manager.go` | `Manager` — владеет клиентом туннеля и отдаёт start/stop/restart, живой конфиг и статус |
+| `internal/connector/server.go` | `Server` — веб-консоль управления (UI + JSON API) из `web/index.html` |
 | `internal/api/proxy_server.go` | `ProxyServer` — клиентский HTTP-сервер |
 | `internal/api/metrics_server.go` | `MetricsServer` — HTTP-сервер метрик |
 | `internal/tunnel/service.go` | сторона gateway: обратный прокси, разбор модели, маршрутизация и ручки списка моделей |

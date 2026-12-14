@@ -43,6 +43,17 @@ go run ./cmd/connector -config deployment/packaging/config/connector.json
 [`configuration.md`](configuration.md), запуск в контейнерах — в
 [`docker.md`](docker.md).
 
+Чтобы поднять коннектор вообще без файла конфига — только консоль, всё
+настраивается в веб-морде, — укажите в `-config` путь, которого пока нет:
+
+```sh
+go run ./cmd/connector -config /tmp/connector.json -web 127.0.0.1:18184
+```
+
+Коннектор тогда стартует с одной консолью и пишет в лог предупреждение вместо
+ошибки; рецепт целиком (и тот же запуск релизным бинарником) — в
+[`quickstart.md`](quickstart.md).
+
 ## Тесты
 
 ```sh
@@ -71,5 +82,6 @@ go vet ./...
 
 - `cmd/gateway`, `cmd/connector` — точки входа;
 - `internal/tunnel` — туннели, реестр, регистрация, маршрутизация по модели;
+- `internal/connector` — рантайм коннектора и веб-консоль управления;
 - `internal/api` — HTTP-серверы: клиентский прокси и экспозиция метрик;
 - `internal/metrics` — реестр Prometheus и метрики gateway.

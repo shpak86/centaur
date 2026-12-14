@@ -88,10 +88,11 @@ openssl rand -hex 16   # одно и то же значение в оба фай
 ```json
 {
   "logger": { "level": "info" },
+  "web":    { "address": "0.0.0.0:18184" },
   "pool": {
     "address": "gateway",
-    "apiPort": 18182,
     "tunnelPort": 18181,
+    "apiPort": 18182,
     "key": "<ключ-пула>",
     "tunnels": 4
   },
@@ -106,7 +107,7 @@ openssl rand -hex 16   # одно и то же значение в оба фай
 
 В `target.models` перечисляем только те модели, которые реально скачаны в Ollama: Gateway маршрутизирует по имени модели в теле запроса и отвечает `503`, если ни один туннель такую модель не объявил.
 
-Конфиг читается один раз при старте, поэтому монтируем его только для чтения и после правок пересоздаём контейнер. Каталог `config/` в `.gitignore` — в нём лежит ключ пула.
+Конфиг читается один раз при старте, поэтому монтируем его только для чтения и после правок пересоздаём контейнер. У коннектора также есть веб-консоль управления (см. ниже), которая применяет изменения в памяти без перезапуска. Каталог `config/` в `.gitignore` — в нём лежит ключ пула.
 
 Если конфиг должен лежать в другом месте, монтируем его по произвольному пути и передаём `-config`:
 
@@ -143,7 +144,7 @@ docker run -d --name centaur-gateway \
 
 ## Запуск коннектора
 
-Коннектор открывает только исходящие соединения — к пулу Gateway и к `target.address` — поэтому портов не публикует и входящий доступ ему не нужен. Набор действий зависит от того, где находятся Ollama и Gateway.
+Коннектор открывает только исходящие соединения — к пулу Gateway и к `target.address` — поэтому входящий доступ для трафика ему не нужен. Единственный порт, который он слушает, — это веб-консоль управления (`web.address`, `18184`); если хотите пользоваться UI, публикуйте его на loopback: `-p 127.0.0.1:18184:18184`. Набор действий зависит от того, где находятся Ollama и Gateway.
 
 ### Ollama и Gateway на одном хосте (Linux)
 
@@ -161,6 +162,7 @@ docker run -d --name centaur-connector \
 ```sh
 docker run -d --name centaur-connector \
   --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:18184:18184 \
   -v "$PWD/config:/etc/centaur:ro" \
   centaur-connector:local
 ```
@@ -168,7 +170,7 @@ docker run -d --name centaur-connector \
 - macOS и Windows: `host.docker.internal` уже указывает на хост и достаёт сервисы, слушающие loopback, так что `target.address: "http://host.docker.internal:11434"` работает как есть.
 - Linux: `host.docker.internal` — это адрес `docker0`, поэтому Ollama должен слушать все интерфейсы: запускайте с `OLLAMA_HOST=0.0.0.0:11434` (или `OLLAMA_HOST=0.0.0.0` в launchd/systemd-юните). Если Ollama остаётся на `127.0.0.1:11434`, коннектор пишет `Ollama proxy error ... connection refused`, а клиенты получают `502` — используйте `--network=host`.
 
-К Gateway коннектор ходит так же: `pool.address: "host.docker.internal"` (при `pool.apiPort: 18182` и `pool.tunnelPort: 18181`), если Gateway запущен на самом хосте.
+К Gateway коннектор ходит так же: `pool.address: "host.docker.internal"` (при `pool.tunnelPort: 18181` и `pool.apiPort: 18182`), если Gateway запущен на самом хосте.
 
 ### Удалённый Gateway
 
@@ -177,8 +179,8 @@ docker run -d --name centaur-connector \
 ```json
 "pool": {
   "address": "gateway",
-  "apiPort": 18182,
-  "tunnelPort": 18181
+  "tunnelPort": 18181,
+  "apiPort": 18182
 }
 ```
 
@@ -195,6 +197,10 @@ docker run -d --name centaur-connector \
 `pool.address` содержит только хост Gateway; `pool.apiPort`/`pool.tunnelPort` во всех строках остаются портами по умолчанию (18182/18181).
 
 `--add-host=host.docker.internal:host-gateway` обязателен на Linux для каждого `host.docker.internal` из таблицы и безвреден на Docker Desktop.
+
+### Веб-консоль управления
+
+Коннектор отдаёт небольшую веб-морду (и JSON API) на `web.address` для правки конфига на ходу, запуска и остановки туннеля и просмотра статуса. В Docker-конфиге она привязана к `0.0.0.0:18184`, чтобы до неё доставал опубликованный порт; открывайте `http://127.0.0.1:18184/` после `-p 127.0.0.1:18184:18184`. Конфиг смонтирован только для чтения, поэтому **Start** применяет значения из формы, но не может записать их в файл: коннектор продолжает работать с ними, а консоль предупреждает, что конфиг не сохранён, — правьте `config/connector.json` на хосте и пересоздавайте контейнер для всего, что хотите оставить. Панель **Log** показывает последние 300 строк вывода коннектора (то же, что и `docker logs`), Start/Stop включаются по состоянию коннектора, иконка в шапке переключает светлую и тёмную темы, а поле **Address** у Gateway принимает только хост — вставленные схема или порт отсекаются, потому что порты задаются отдельными полями. Ключ пула (**Key**) показывается открытым текстом, так что публикация порта консоли публикует и ключ: держите привязку `-p` на `127.0.0.1`, как выше. (Та же консоль без контейнера, прямо из бинарника, — в [`quickstart.md`](quickstart.md).)
 
 ## Обе роли на одной машине
 
@@ -219,6 +225,7 @@ docker run -d --name centaur-gateway \
 docker run -d --name centaur-connector \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:18184:18184 \
   -v "$PWD/config:/etc/centaur:ro" centaur-connector:local
 
 docker logs -f centaur-connector
@@ -245,6 +252,9 @@ curl -s -X POST http://127.0.0.1:18180/api/generate \
 
 # метрики Prometheus
 curl -s http://127.0.0.1:18183/metrics | grep '^centaur_gateway'
+
+# веб-консоль коннектора (сначала живость, потом UI)
+curl -s http://127.0.0.1:18184/healthz
 
 # логи — JSON-строки в stdout
 docker logs centaur-gateway

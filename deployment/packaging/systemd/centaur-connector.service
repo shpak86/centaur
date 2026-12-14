@@ -18,12 +18,16 @@ RestartSec=5s
 TimeoutStopSec=15s
 LimitNOFILE=65536
 
-# Hardening: the connector only dials the gateway and the local Ollama, reads its
-# config from /etc and writes only to the journal.
+# Hardening: the connector dials the gateway and the local Ollama, reads its
+# config from /etc, serves its web console, and writes only to the journal.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
+# The web console can persist the configuration back to /etc/centaur. Make the
+# directory writable by group centaur (chmod g+w /etc/centaur) to enable that;
+# without it the console still edits and applies config, but saving fails.
+ReadWritePaths=/etc/centaur
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

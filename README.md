@@ -102,8 +102,8 @@ centaur-linux-amd64/
       "logger": { "level": "info" },
       "pool": {
         "address": "gateway.lan",
-        "apiPort": 18182,
         "tunnelPort": 18181,
+        "apiPort": 18182,
         "key": "CHANGE_ME",
         "tunnels": 4
       },
@@ -115,6 +115,8 @@ centaur-linux-amd64/
     ```
 
     On the connector side `pool.address` is the Gateway host (name or IP, no port); `pool.apiPort` and `pool.tunnelPort` must match the Gateway's `pool.apiAddress` and `pool.address` ports. Replace `CHANGE_ME` with the same random value in both files (`openssl rand -hex 16`) and list in `models` only the models that are actually pulled in Ollama. The files contain the pool key, hence `0640 root:centaur` and `0750` on the directory. The packaged defaults listen on loopback, so switch the Gateway's `proxy.address`, `pool.address`, and `pool.apiAddress` to `0.0.0.0` (as above) or to the LAN address when clients and connectors come from other hosts.
+
+    The connector also serves a web control console on `web.address` (loopback `127.0.0.1:18184` by default). Open `http://127.0.0.1:18184/` to edit the configuration live, start and stop the tunnel client, and read its status and the last 300 log lines. The console is independent of the tunnel config: if `/etc/centaur/connector.json` is missing or incomplete, the connector still starts and serves only the console — fill the form in and press **Start** (Start is greyed out while the client runs, Stop while it is stopped). The page opens in the light theme; the icon in its header switches to dark and remembers the choice in `localStorage`. The pool **Key** is shown as plain text, not masked. To also persist edits back to the file, `/etc/centaur` must be writable by the `centaur` user (see [`docs/systemd.md`](docs/systemd.md)).
 
 1. Enable and start the services:
     ```sh
@@ -132,6 +134,16 @@ sudo systemctl stop centaur-gateway centaur-connector
 sudo install -m 0755 centaur-linux-amd64/bin/* /usr/local/bin/
 sudo systemctl start centaur-gateway centaur-connector
 ```
+
+### Run the connector from a single binary (no config file)
+
+The connector can be driven entirely from its web console, so the fastest way to try it on any machine is to take just the binary: no config file, no `sudo`, no systemd unit, no container.
+
+```sh
+./centaur-linux-amd64/bin/centaur-connector -web 127.0.0.1:18184 -config "$HOME/centaur-connector.json"
+```
+
+The path given to `-config` does not have to exist: a missing or invalid configuration is not fatal, the connector serves *only* the console and logs `configuration not loaded, starting the web console only`. Open `http://127.0.0.1:18184/` (loopback by default), fill in the Gateway host, the ports, the pool key shared with the Gateway, the local Ollama address and the models, then press **Start**: the form *is* the configuration, so Start stores it, starts the tunnel client and writes it to `-config` (atomically, mode `0600`). A `-config` path that cannot be written — a read-only file or directory — does not block the start: the connector runs and the console warns that the configuration was not saved. Once the file is complete, the same command starts the tunnel client at boot and the file is a normal connector configuration. `Ctrl+C` stops the tunnel client and the console gracefully. The console has no authentication and shows the pool key in clear text, so keep its binding on `127.0.0.1` unless you put your own protection in front of it. The full recipe is in [`docs/quickstart.md`](docs/quickstart.md).
 
 ### Run with Docker (Linux, macOS, Windows)
 
@@ -159,11 +171,12 @@ docker build -f deployment/docker/connector.Dockerfile -t centaur-connector:loca
 docker run -d --name centaur-connector \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --add-host=host.docker.internal:host-gateway \
+  -p 127.0.0.1:18184:18184 \
   -v "$PWD/config:/etc/centaur:ro" \
   centaur-connector:local
 ```
 
-Docker Desktop on macOS and Windows runs Linux containers by default, so the same commands work there. The Gateway publishes 18180 (clients), 18181/18182 (connectors) and 18183 (metrics); the Connector publishes nothing and reaches Ollama at `host.docker.internal:11434`. Configs are mounted read-only from `./config`, so the pool key never ends up in an image.
+Docker Desktop on macOS and Windows runs Linux containers by default, so the same commands work there. The Gateway publishes 18180 (clients), 18181/18182 (connectors) and 18183 (metrics); the Connector publishes only its web control console on `127.0.0.1:18184` (`web.address` in its config) and reaches Ollama at `host.docker.internal:11434`. Configs are mounted read-only from `./config`, so the pool key never ends up in an image; in the container the console applies settings in memory and reports that it cannot save them, because the mount is read-only — edit `config/connector.json` on the host instead.
 
 Remote Gateway, Linux networking (`host.docker.internal`, Ollama on `0.0.0.0` instead of `--network=host`), running both roles on one host and troubleshooting: [`docs/docker.md`](docs/docker.md).
 
@@ -201,6 +214,7 @@ See [`docs/architecture.md`](docs/architecture.md) for details.
 - [`docs/configuration.md`](docs/configuration.md) — full Gateway and connector configuration reference.
 - [`docs/api.md`](docs/api.md) — model routing, the model list, response codes, and the tunnel pool API.
 - [`docs/metrics.md`](docs/metrics.md) — Prometheus metrics.
+- [`docs/quickstart.md`](docs/quickstart.md) — run the connector from a single binary without a config file and manage it from the web console.
 - [`docs/development.md`](docs/development.md) — build, run, test, and development requirements.
 - [`docs/docker.md`](docs/docker.md) — build images and run the Gateway and connector in Docker.
 - [`docs/systemd.md`](docs/systemd.md) — install from the release and run the services under systemd.
