@@ -75,7 +75,7 @@ Metrics are served at `metrics.address` (`GET /metrics`), not at `proxy.address`
 | `internal/tunnel/tunnel.go` | `Tunnel` structure and `pending`/`ready` states |
 | `internal/tunnel/tunnel_server.go` | Pool TCP server: handshake and tunnel acquisition |
 | `internal/tunnel/api_server.go` | Pool HTTP API (registration) and `AuthMiddleware` |
-| `internal/tunnel/client.go` | Connector client: registration, tunnel, and proxy to the local backend |
+| `internal/tunnel/client.go` | Connector client: registration, tunnel, proxy to the local backend, and logging of proxied requests |
 | `internal/tunnel/model.go` | Ollama and OpenAI-compatible inference endpoints, and model-name extraction from request bodies |
 | `internal/tunnel/auth.go` | API key validation |
 | `internal/tunnel/dto.go` | Tunnel registration and model-list DTOs |
