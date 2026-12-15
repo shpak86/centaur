@@ -76,9 +76,35 @@ func NewClient(apiAddr, tunnelAddr, targetAddr, apiKey string, models []string, 
 	return &client
 }
 
+// proxyRequestKey is the context key under which newOllamaProxy stores the
+// state of an in-flight request. The proxy's ModifyResponse and ErrorHandler
+// hooks see the outbound request (which carries this context), not the incoming
+// one, so the request line has to travel with it to be logged.
+type proxyRequestKey struct{}
+
+// proxyRequestState is the per-request state the proxy carries in the outbound
+// request's context: what the connector was asked for and when it started
+// proxying it.
+type proxyRequestState struct {
+	method  string
+	path    string
+	started time.Time
+}
+
+// proxyRequestStateOf returns the state stored on the request, or the zero value
+// when the request did not go through Rewrite.
+func proxyRequestStateOf(r *http.Request) proxyRequestState {
+	state, _ := r.Context().Value(proxyRequestKey{}).(proxyRequestState)
+	return state
+}
+
 // newOllamaProxy builds the proxy that forwards requests arriving from a tunnel
 // to Ollama. The proxy and transport are shared by all tunnels: otherwise each
 // tunnel would create its own connection to Ollama and leak file descriptors.
+//
+// Every proxied request is logged twice — once when it arrives and once with the
+// backend's status — mirroring the gateway's "tunnel request sent"/"tunnel
+// response received" pair, so the connector's log shows what it proxied.
 func newOllamaProxy(targetAddr string, transport http.RoundTripper) *httputil.ReverseProxy {
 	target, err := url.Parse(targetAddr)
 	if err != nil {
@@ -90,6 +116,15 @@ func newOllamaProxy(targetAddr string, transport http.RoundTripper) *httputil.Re
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = target.Host
+
+			state := proxyRequestState{
+				method:  pr.In.Method,
+				path:    pr.In.URL.Path,
+				started: time.Now(),
+			}
+			pr.Out = pr.Out.WithContext(context.WithValue(pr.Out.Context(), proxyRequestKey{}, state))
+
+			slog.Info("proxy request", "method", state.method, "path", state.path)
 		},
 
 		// For Ollama's NDJSON streaming: flush every chunk immediately.
@@ -97,8 +132,25 @@ func newOllamaProxy(targetAddr string, transport http.RoundTripper) *httputil.Re
 
 		Transport: transport,
 
+		// Report the backend's status and how long the connector waited for the
+		// response headers. The body is not wrapped, so a streaming generation
+		// is logged when its headers arrive, as the gateway does on its side.
+		ModifyResponse: func(resp *http.Response) error {
+			state := proxyRequestStateOf(resp.Request)
+			slog.Info("proxy response",
+				"method", state.method,
+				"path", state.path,
+				"status", resp.StatusCode,
+				"duration", time.Since(state.started))
+			return nil
+		},
+
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			slog.Error("Ollama proxy error", "error", err)
+			state := proxyRequestStateOf(r)
+			slog.Error("Ollama proxy error",
+				"method", state.method,
+				"path", state.path,
+				"error", err)
 			http.Error(w, "upstream error", http.StatusBadGateway)
 		},
 	}

@@ -112,7 +112,7 @@ prometheus ──▶ gateway (metrics.address, GET /metrics)
 | `internal/tunnel/tunnel.go` | структура `Tunnel` и состояния `pending`/`ready` |
 | `internal/tunnel/tunnel_server.go` | TCP-сервер пула: handshake и выдача туннелей |
 | `internal/tunnel/api_server.go` | HTTP API пула (регистрация) и `AuthMiddleware` |
-| `internal/tunnel/client.go` | клиент коннектора: регистрация, туннель, прокси в локальный бэкенд |
+| `internal/tunnel/client.go` | клиент коннектора: регистрация, туннель, прокси в локальный бэкенд и логирование проксируемых запросов |
 | `internal/tunnel/model.go` | инференс-ручки Ollama и OpenAI-совместимых серверов, разбор имени модели из тела |
 | `internal/tunnel/auth.go` | проверка API-ключа |
 | `internal/tunnel/dto.go` | DTO регистрации туннеля и списка моделей |
